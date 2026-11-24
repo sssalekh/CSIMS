@@ -33,7 +33,8 @@
         }
     }
 
-    // Bubbling phase: inline confirm() handlers run first, so a cancelled confirmation (defaultPrevented) does not store anything.
+    // Bubbling phase: inline confirm() handlers run first, so a cancelled
+    // confirmation (defaultPrevented) does not store anything.
     document.addEventListener("submit", function (event) {
         const form = event.target;
 

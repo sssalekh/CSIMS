@@ -77,8 +77,8 @@ def initialize_database():
             schema = file.read()
 
         connection.executescript(schema)
-        
-                # Migrate users.must_change_password.
+
+        # Migrate users.must_change_password.
         user_columns = {
             row["name"]
             for row in connection.execute(
@@ -344,7 +344,12 @@ def create_initial_administrator(username, password):
 
 
 def create_user(username, password, role):
-    """Create a user with a securely hashed password."""
+    """
+    Create a user with a securely hashed temporary password.
+
+    The password is chosen by the Administrator, so the user must replace
+    it with a personal password at the first login.
+    """
 
     username = username.strip()
 
@@ -363,7 +368,7 @@ def create_user(username, password, role):
     try:
         cursor = connection.execute(
             """
-                INSERT INTO users (
+            INSERT INTO users (
                 username,
                 password_hash,
                 role,
@@ -642,7 +647,7 @@ def delete_user(user_id):
 
         user = connection.execute(
             """
-            SELECT user_id, role
+            SELECT user_id, role, is_active
             FROM users
             WHERE user_id = ?
             """,
@@ -652,7 +657,8 @@ def delete_user(user_id):
         if user is None:
             raise ValueError("User not found.")
 
-        if user["role"] == "Administrator":
+        # Only an active Administrator can be the last active one.
+        if user["role"] == "Administrator" and user["is_active"]:
             admin_count = connection.execute(
                 """
                 SELECT COUNT(*)
@@ -1069,9 +1075,10 @@ def save_detection_results(
                 )
 
             # Build the incident description from matched rules.
-            description = "; ".join(
-                rule.description or ""
+            description = " ".join(
+                rule.description.strip()
                 for rule in matched_rules
+                if rule.description
             )
 
             # insert one incident
@@ -1162,8 +1169,7 @@ def get_incidents_page(
         if status in VALID_STATUSES:
             where_clause += " AND incidents.status = ?"
             parameters.append(status)
-            
-        
+
         if category in VALID_CATEGORIES:
             where_clause += " AND incidents.category = ?"
             parameters.append(category)
@@ -1291,8 +1297,7 @@ def get_incidents_after_id(
         if severity in VALID_SEVERITIES:
             query += " AND incidents.severity = ?"
             parameters.append(severity)
-            
-        
+
         if status in VALID_STATUSES:
             query += " AND incidents.status = ?"
             parameters.append(status)

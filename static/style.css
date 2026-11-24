@@ -1,13 +1,13 @@
 
 /* ==========================================================
-CSIMS — CYBERSECURITY INCIDENT MANAGEMENT SYSTEM
-Shared light UI design system
-Visual reference: approved CSIMS dashboard concept
+   CSIMS — CYBERSECURITY INCIDENT MANAGEMENT SYSTEM
+   Shared light UI design system
+   Visual reference: approved CSIMS dashboard concept
    ========================================================== */
 
 
 /* ==========================================================
-1. DESIGN TOKENS
+   1. DESIGN TOKENS
    ========================================================== */
 
 :root {
@@ -57,7 +57,7 @@ Visual reference: approved CSIMS dashboard concept
 
 
 /* ==========================================================
-2. RESET AND GENERAL
+   2. RESET AND GENERAL
    ========================================================== */
 
 * {
@@ -130,7 +130,7 @@ hr {
 
 
 /* ==========================================================
-3. MAIN APPLICATION LAYOUT
+   3. MAIN APPLICATION LAYOUT
    ========================================================== */
 
 .app-layout {
@@ -153,7 +153,7 @@ hr {
 
 
 /* ==========================================================
-4. SIDEBAR
+   4. SIDEBAR
    ========================================================== */
 
 .sidebar {
@@ -161,7 +161,9 @@ hr {
     min-width: var(--sidebar-width);
     min-height: 100vh;
 
-    /* sidebar sticky */
+    /* Keep the sidebar on screen while the page content scrolls, so the
+       account controls at the bottom (change password, sign out) are
+       always visible. */
     position: sticky;
     top: 0;
     height: 100vh;
@@ -347,7 +349,7 @@ hr {
 
 
 /* ==========================================================
-5. TOPBAR
+   5. TOPBAR
    ========================================================== */
 
 .topbar {
@@ -408,7 +410,7 @@ hr {
 
 
 /* ==========================================================
-6. STATISTICS CARDS
+   6. STATISTICS CARDS
    ========================================================== */
 
 .stats-grid {
@@ -508,7 +510,7 @@ hr {
 
 
 /* ==========================================================
-7. PANELS AND CARDS
+   7. PANELS AND CARDS
    ========================================================== */
 
 .panel,
@@ -562,7 +564,7 @@ hr {
 
 
 /* ==========================================================
-8. FILTER BAR
+   8. FILTER BAR
    ========================================================== */
 
 .filter-bar {
@@ -609,7 +611,7 @@ hr {
 
 
 /* ==========================================================
-9. FORMS AND INPUTS
+   9. FORMS AND INPUTS
    ========================================================== */
 
 input,
@@ -670,7 +672,7 @@ form label {
 
 
 /* ==========================================================
-10. BUTTONS
+   10. BUTTONS
    ========================================================== */
 
 .btn,
@@ -772,7 +774,7 @@ button:disabled,
 
 
 /* ==========================================================
-11. TABLES
+   11. TABLES
    ========================================================== */
 
 .table-wrapper {
@@ -913,7 +915,7 @@ table tbody tr:last-child td {
 
 
 /* ==========================================================
-12. SEVERITY BADGES
+   12. SEVERITY BADGES
    ========================================================== */
 
 .severity-badge,
@@ -953,7 +955,7 @@ table tbody tr:last-child td {
 
 
 /* ==========================================================
-13. STATUS BADGES
+   13. STATUS BADGES
    ========================================================== */
 
 .status-new {
@@ -978,7 +980,7 @@ table tbody tr:last-child td {
 
 
 /* ==========================================================
-14. FLASH MESSAGES
+   14. FLASH MESSAGES
    ========================================================== */
 
 .flash-message,
@@ -1019,8 +1021,8 @@ table tbody tr:last-child td {
 
 
 /* ==========================================================
-15. LEGACY PAGE STRUCTURE
-Compatibility for templates being redesigned next.
+   15. LEGACY PAGE STRUCTURE
+   Compatibility for templates being redesigned next.
    ========================================================== */
 
 .header {
@@ -1088,7 +1090,7 @@ Compatibility for templates being redesigned next.
 
 
 /* ==========================================================
-16. LOGIN AND INITIAL SETUP
+   16. LOGIN AND INITIAL SETUP
    ========================================================== */
 
 .login-page {
@@ -1197,7 +1199,7 @@ Compatibility for templates being redesigned next.
 
 
 /* ==========================================================
-17. INCIDENT DETAILS — COMPATIBILITY
+   17. INCIDENT DETAILS — COMPATIBILITY
    ========================================================== */
 
 .detail-page p {
@@ -1246,7 +1248,7 @@ Compatibility for templates being redesigned next.
 
 
 /* ==========================================================
-18. ADMINISTRATION AND RULE MANAGEMENT
+   18. ADMINISTRATION AND RULE MANAGEMENT
    ========================================================== */
 
 .table-box form,
@@ -1296,7 +1298,7 @@ Compatibility for templates being redesigned next.
 
 
 /* ==========================================================
-19. SCROLLBARS
+   19. SCROLLBARS
    ========================================================== */
 
 .table-wrapper::-webkit-scrollbar,
@@ -1322,7 +1324,7 @@ Compatibility for templates being redesigned next.
 
 
 /* ==========================================================
-20. RESPONSIVE DESIGN
+   20. RESPONSIVE DESIGN
    ========================================================== */
 
 @media (max-width: 1200px) {
@@ -1476,10 +1478,9 @@ Compatibility for templates being redesigned next.
 }
 
 
-
 /* ==========================================================
-FLASH NOTIFICATIONS (shown after an action when the page
-keeps its scroll position, see static/js/preserve-scroll.js)
+   FLASH NOTIFICATIONS (shown after an action when the page
+   keeps its scroll position, see static/js/preserve-scroll.js)
    ========================================================== */
 
 .flash-toast-container {
@@ -1505,7 +1506,7 @@ keeps its scroll position, see static/js/preserve-scroll.js)
 
 
 /* ==========================================================
-DASHBOARD OVERVIEW: incidents by status and by category
+   DASHBOARD OVERVIEW: incidents by status and by category
    ========================================================== */
 
 .overview-grid {
