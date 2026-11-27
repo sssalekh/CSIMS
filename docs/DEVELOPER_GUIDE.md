@@ -41,9 +41,9 @@ git clone https://github.com/sssalekh/csims.git
 cd csims
 ```
 
-1. Check that data/UNSW-NB15_1.csv is about 160 MB (169,000,000 bytes) in size. If it is only a few hundred bytes, the dataset was not downloaded by Git LFS; run git lfs pull.
+2. Check that data/UNSW-NB15_1.csv is about 160 MB (169,000,000 bytes) in size. If it is only a few hundred bytes, the dataset was not downloaded by Git LFS; run git lfs pull.
 
-Then create a virtual environment and install the required packages:
+3. Then create a virtual environment and install the required packages:
 
 ```powershell
 py -m venv .venv
