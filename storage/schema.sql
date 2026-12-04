@@ -13,6 +13,7 @@ CREATE TABLE IF NOT EXISTS users (
         CHECK (is_active IN (0, 1)),
     must_change_password BOOLEAN NOT NULL DEFAULT 0
         CHECK (must_change_password IN (0, 1)),
+    recovery_code_hash VARCHAR(255),
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -31,7 +32,19 @@ CREATE TABLE IF NOT EXISTS incidents (
     status VARCHAR(20) NOT NULL DEFAULT 'New'
         CHECK (status IN ('New', 'In Progress', 'Resolved', 'Closed')),
     description TEXT,
-    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    -- Connection features of the source record, stored for display,
+    -- comparison and reports only (not used for detection here).
+    proto VARCHAR(20),
+    service VARCHAR(20),
+    state VARCHAR(10),
+    sbytes INTEGER,
+    dbytes INTEGER,
+    sload REAL,
+    tcprtt REAL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    in_progress_at DATETIME,
+    resolved_at DATETIME,
+    closed_at DATETIME
 );
 
 CREATE TABLE IF NOT EXISTS detection_rules (

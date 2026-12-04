@@ -62,6 +62,74 @@ def get_connection():
     return connection
 
 
+# Columns added after the first schema version. Fixed names and types only.
+INCIDENT_EXTRA_COLUMNS = {
+    "proto": "VARCHAR(20)",
+    "service": "VARCHAR(20)",
+    "state": "VARCHAR(10)",
+    "sbytes": "INTEGER",
+    "dbytes": "INTEGER",
+    "sload": "REAL",
+    "tcprtt": "REAL",
+    "in_progress_at": "DATETIME",
+    "resolved_at": "DATETIME",
+    "closed_at": "DATETIME",
+}
+
+# Dataset feature name -> incident column, type converter.
+INCIDENT_FEATURE_COLUMNS = {
+    "proto": ("proto", str),
+    "service": ("service", str),
+    "state": ("state", str),
+    "sbytes": ("sbytes", int),
+    "dbytes": ("dbytes", int),
+    "Sload": ("sload", float),
+    "tcprtt": ("tcprtt", float),
+}
+
+# Status -> timestamp column set when the incident reaches that status.
+STATUS_TIMESTAMP_COLUMNS = {
+    "In Progress": "in_progress_at",
+    "Resolved": "resolved_at",
+    "Closed": "closed_at",
+}
+
+
+def extract_incident_features(records, source_record_id):
+    """
+    Return the connection features of one source record as incident
+    column values. Missing or invalid values are stored as NULL.
+    """
+
+    values = {column: None for column, _ in INCIDENT_FEATURE_COLUMNS.values()}
+
+    if source_record_id not in records.index:
+        return values
+
+    row = records.loc[source_record_id]
+
+    for feature, (column, converter) in INCIDENT_FEATURE_COLUMNS.items():
+        if feature not in records.columns:
+            continue
+
+        value = row[feature]
+
+        try:
+            if value is None or value != value:  # None or NaN
+                continue
+
+            if converter is str:
+                text = str(value).strip().lower()
+                values[column] = text if text and text != "-" else None
+            else:
+                values[column] = converter(float(value))
+
+        except (TypeError, ValueError):
+            values[column] = None
+
+    return values
+
+
 def initialize_database():
     """Create database tables and migrate category columns."""
 
@@ -86,6 +154,11 @@ def initialize_database():
             ).fetchall()
         }
 
+        if "recovery_code_hash" not in user_columns:
+            connection.execute(
+                "ALTER TABLE users ADD COLUMN recovery_code_hash VARCHAR(255)"
+            )
+
         if "must_change_password" not in user_columns:
             connection.execute(
                 """
@@ -107,6 +180,13 @@ def initialize_database():
             connection.execute(
                 "ALTER TABLE incidents ADD COLUMN category TEXT"
             )
+
+        # Migrate incident connection features and status timestamps.
+        for column_name, column_type in INCIDENT_EXTRA_COLUMNS.items():
+            if column_name not in incident_columns:
+                connection.execute(
+                    f"ALTER TABLE incidents ADD COLUMN {column_name} {column_type}"
+                )
 
         # Migrate detection_rules.category.
         rule_columns = {
@@ -1081,6 +1161,8 @@ def save_detection_results(
                 if rule.description
             )
 
+            features = extract_incident_features(records, source_record_id)
+
             # insert one incident
             cursor = connection.execute(
                 """
@@ -1089,15 +1171,29 @@ def save_detection_results(
                     category,
                     severity,
                     status,
-                    description
+                    description,
+                    proto,
+                    service,
+                    state,
+                    sbytes,
+                    dbytes,
+                    sload,
+                    tcprtt
                 )
-                VALUES (?, ?, ?, 'New', ?)
+                VALUES (?, ?, ?, 'New', ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     source_record_id,
                     category,
                     severity,
-                    description
+                    description,
+                    features["proto"],
+                    features["service"],
+                    features["state"],
+                    features["sbytes"],
+                    features["dbytes"],
+                    features["sload"],
+                    features["tcprtt"]
                 )
             )
 
@@ -1338,7 +1434,17 @@ def get_incident_detail(incident_id):
                 status,
                 description,
                 created_at AS detected_at,
-                created_at
+                created_at,
+                in_progress_at,
+                resolved_at,
+                closed_at,
+                proto,
+                service,
+                state,
+                sbytes,
+                dbytes,
+                sload,
+                tcprtt
             FROM incidents
             WHERE incident_id = ?
             """,
@@ -1446,10 +1552,13 @@ def update_incident_status(incident_id, status):
                 f"{expected_next_status}."
             )
 
+        timestamp_column = STATUS_TIMESTAMP_COLUMNS[status]
+
         connection.execute(
-            """
+            f"""
             UPDATE incidents
-            SET status = ?
+            SET status = ?,
+                {timestamp_column} = CURRENT_TIMESTAMP
             WHERE incident_id = ?
             """,
             (status, incident_id)
