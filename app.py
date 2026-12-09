@@ -713,11 +713,6 @@ def active_filter_arguments():
 def incidents():
     """Full incident list with search, filters and pagination."""
 
-    query = request.args.get("q")
-    severity = request.args.get("severity")
-    status = request.args.get("status")
-    category = request.args.get("category")
-
     try:
         page = max(1, int(request.args.get("page", 1)))
     except (TypeError, ValueError):
@@ -726,13 +721,6 @@ def incidents():
     per_page = 20
     
     filters = read_incident_filters()
-
-    filters = {
-        "search": query,
-        "severity": severity,
-        "status": status,
-        "category": category,
-    }
 
     result = get_incidents_page(
         **filters,

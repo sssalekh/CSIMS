@@ -23,6 +23,7 @@ __pycache__/
 *.sqlite
 *.sqlite3
 .dataset_processed
+.dataset_processed_backup
 
 # Large datasets
 data/*.csv
