@@ -1,0 +1,321 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>CSIMS | Analytics</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+    <body class="{{ role_theme }}">
+
+    <div class="app-layout">
+
+        <!-- SIDEBAR -->
+        <aside class="sidebar">
+            <div class="sidebar-brand">
+                <div class="brand-icon">C</div>
+                <div>
+                    <h2>CSIMS</h2>
+                    <span>Security Operations</span>
+                </div>
+            </div>
+
+            <div class="sidebar-section">WORKSPACE</div>
+
+            <nav class="sidebar-nav">
+                <a href="{{ url_for('dashboard') }}" class="nav-link">
+                    <span class="nav-icon">▦</span>
+                    Dashboard
+                </a>
+
+                <a href="{{ url_for('incidents') }}" class="nav-link">
+                    <span class="nav-icon">◈</span>
+                    Incidents
+                </a>
+
+                <a href="{{ url_for('analytics') }}" class="nav-link active">
+                    <span class="nav-icon">▤</span>
+                    Analytics
+                </a>
+
+                {% if session.get('role') == 'Administrator' %}
+                <div class="sidebar-section">ADMINISTRATION <span class="admin-only">Admin only</span></div>
+
+                <a href="{{ url_for('rules') }}" class="nav-link">
+                    <span class="nav-icon">⚙</span>
+                    Detection Rules
+                </a>
+
+                <a href="{{ url_for('admin_panel') }}" class="nav-link">
+                    <span class="nav-icon">♙</span>
+                    Users
+                </a>
+                {% endif %}
+            </nav>
+
+            <div class="sidebar-bottom">
+                <div class="user-avatar">
+                    {{ session.get('user', 'U')[0]|upper }}
+                </div>
+                <div class="user-info">
+                    <strong>{{ session.get('user', 'User') }}</strong>
+                    <span>{{ session.get('role', '') }}</span>
+                </div>
+                <a href="{{ url_for('change_password_page') }}"
+                   class="logout-link"
+                   title="Change password"
+                   style="margin-right: 10px;">⚿</a>
+                <form method="POST" action="{{ url_for('logout') }}">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <button type="submit" class="logout-link" title="Logout">↪</button>
+                </form>
+            </div>
+        </aside>
+
+        <!-- MAIN CONTENT -->
+        <main class="main-content">
+
+            <header class="topbar">
+                <div>
+                    <div class="breadcrumb">Workspace / Analytics</div>
+                    <h1>Analytics</h1>
+                </div>
+
+                <div class="topbar-right">
+                    {% include "partials/role_badge.html" %}
+                    <span class="system-status">
+                        <span class="status-dot"></span>
+                        System Operational
+                    </span>
+                </div>
+            </header>
+
+            <div class="content-area">
+
+                <!-- PERIOD SELECTION -->
+                <section class="panel analytics-period">
+                    <form method="GET" action="{{ url_for('analytics') }}" class="filter-bar analytics-filter">
+                        <label class="filter-date">
+                            Period
+                            <select name="period">
+                                {% for value, item in periods.items() %}
+                                <option value="{{ value }}" {% if value == period %}selected{% endif %}>{{ item[0] }}</option>
+                                {% endfor %}
+                            </select>
+                        </label>
+
+                        <label class="filter-date">
+                            Period ends
+                            <select name="end">
+                                <option value="now" {% if end_mode == 'now' %}selected{% endif %}>Now</option>
+                                <option value="latest" {% if end_mode == 'latest' %}selected{% endif %}>At the latest incident</option>
+                            </select>
+                        </label>
+
+                        <button type="submit" class="btn btn-primary">Show</button>
+
+                        <span class="analytics-range">
+                            Current: {{ analytics.current_start }} – {{ analytics.end_time }} UTC<br>
+                            Previous: {{ analytics.previous_start }} – {{ analytics.current_start }} UTC
+                        </span>
+                    </form>
+                </section>
+
+                {% if analytics.current_total == 0 and analytics.previous_total == 0 %}
+                <div class="flash-message info">
+                    No incidents were detected in this time. Choose a longer period
+                    or "At the latest incident".
+                </div>
+                {% endif %}
+
+                <!-- SUMMARY -->
+                <section class="compare-stats">
+                    <div class="compare-stat">
+                        <span>{{ period_label }}</span>
+                        <strong>{{ analytics.current_total }}</strong>
+                    </div>
+                    <div class="compare-stat">
+                        <span>Previous period</span>
+                        <strong>{{ analytics.previous_total }}</strong>
+                    </div>
+                    <div class="compare-stat">
+                        <span>Change</span>
+                        <strong class="{{ 'change-up' if analytics.change > 0 else 'change-down' if analytics.change < 0 }}">
+                            {{ '%+d'|format(analytics.change) if analytics.change else 0 }}
+                            {% if analytics.change_percent is not none %}
+                            ({{ '%+.1f'|format(analytics.change_percent) }}%)
+                            {% endif %}
+                        </strong>
+                    </div>
+                    <div class="compare-stat">
+                        <span>Most frequent category</span>
+                        <strong>{{ analytics.top_category or '—' }}</strong>
+                    </div>
+                </section>
+
+                <!-- INCIDENTS OVER TIME -->
+                <section class="panel analytics-card">
+                    <div class="panel-header">
+                        <div>
+                            <h2>Incidents over time</h2>
+                            <p>Current period compared with the period before it</p>
+                        </div>
+                    </div>
+                    <div class="chart-box chart-box-wide">
+                        <canvas id="timeline-chart" aria-label="Incidents over time"></canvas>
+                    </div>
+                </section>
+
+                <div class="analytics-grid">
+
+                    <!-- BY CATEGORY -->
+                    <section class="panel analytics-card">
+                        <div class="panel-header">
+                            <div>
+                                <h2>By category</h2>
+                                <p>Previous and current period</p>
+                            </div>
+                        </div>
+                        <div class="chart-box">
+                            <canvas id="category-chart" aria-label="Incidents by category"></canvas>
+                        </div>
+                        <table class="compare-table analytics-table">
+                            <thead>
+                                <tr><th>Category</th><th>Previous</th><th>Current</th><th>Change</th></tr>
+                            </thead>
+                            <tbody>
+                                {% for row in analytics.categories %}
+                                <tr>
+                                    <td>{{ row.name }}</td>
+                                    <td>{{ row.previous }}</td>
+                                    <td>{{ row.current }}</td>
+                                    <td class="{{ 'change-up' if row.change > 0 else 'change-down' if row.change < 0 }}">{{ '%+d'|format(row.change) if row.change else 0 }}</td>
+                                </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </section>
+
+                    <!-- BY SEVERITY -->
+                    <section class="panel analytics-card">
+                        <div class="panel-header">
+                            <div>
+                                <h2>By severity</h2>
+                                <p>Previous and current period</p>
+                            </div>
+                        </div>
+                        <div class="chart-box">
+                            <canvas id="severity-chart" aria-label="Incidents by severity"></canvas>
+                        </div>
+                        <table class="compare-table analytics-table">
+                            <thead>
+                                <tr><th>Severity</th><th>Previous</th><th>Current</th><th>Change</th></tr>
+                            </thead>
+                            <tbody>
+                                {% for row in analytics.severities %}
+                                <tr>
+                                    <td><span class="severity-badge severity-{{ row.name|lower }}">{{ row.name }}</span></td>
+                                    <td>{{ row.previous }}</td>
+                                    <td>{{ row.current }}</td>
+                                    <td class="{{ 'change-up' if row.change > 0 else 'change-down' if row.change < 0 }}">{{ '%+d'|format(row.change) if row.change else 0 }}</td>
+                                </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </section>
+
+                </div>
+
+            </div>
+        </main>
+
+    </div>
+
+    <!-- Chart.js is stored locally, so the page works without internet. -->
+    <script src="{{ url_for('static', filename='js/chart.umd.min.js') }}"></script>
+    <script>
+    (() => {
+        const data = {{ analytics|tojson }};
+
+        // Current period uses the role colour, previous period is grey.
+        const styles = getComputedStyle(document.body);
+        const currentColour = styles.getPropertyValue("--color-primary").trim() || "#2563eb";
+        const previousColour = "#94a3b8";
+
+        Chart.defaults.font.family = styles.fontFamily;
+        Chart.defaults.color = "#475569";
+
+        const integerAxis = {
+            beginAtZero: true,
+            ticks: { precision: 0 }
+        };
+
+        new Chart(document.getElementById("timeline-chart"), {
+            type: "line",
+            data: {
+                labels: data.timeline.labels,
+                datasets: [
+                    {
+                        label: "Current period",
+                        data: data.timeline.current,
+                        borderColor: currentColour,
+                        backgroundColor: currentColour,
+                        borderWidth: 2,
+                        tension: 0.25,
+                        pointRadius: 3
+                    },
+                    {
+                        label: "Previous period",
+                        data: data.timeline.previous,
+                        borderColor: previousColour,
+                        backgroundColor: previousColour,
+                        borderWidth: 2,
+                        borderDash: [6, 4],
+                        tension: 0.25,
+                        pointRadius: 2
+                    }
+                ]
+            },
+            options: {
+                maintainAspectRatio: false,
+                interaction: { mode: "index", intersect: false },
+                scales: { y: integerAxis }
+            }
+        });
+
+        function comparisonBarChart(canvasId, rows) {
+            new Chart(document.getElementById(canvasId), {
+                type: "bar",
+                data: {
+                    labels: rows.map(row => row.name),
+                    datasets: [
+                        {
+                            label: "Previous period",
+                            data: rows.map(row => row.previous),
+                            backgroundColor: previousColour,
+                            borderRadius: 4
+                        },
+                        {
+                            label: "Current period",
+                            data: rows.map(row => row.current),
+                            backgroundColor: currentColour,
+                            borderRadius: 4
+                        }
+                    ]
+                },
+                options: {
+                    maintainAspectRatio: false,
+                    scales: { y: integerAxis }
+                }
+            });
+        }
+
+        comparisonBarChart("category-chart", data.categories);
+        comparisonBarChart("severity-chart", data.severities);
+    })();
+    </script>
+
+    <script src="{{ url_for('static', filename='js/preserve-scroll.js') }}"></script>
+</body>
+</html>

@@ -1,0 +1,5 @@
+{% if session.get('role') == 'Administrator' %}
+<span class="role-badge role-badge-admin" title="You are signed in as Administrator">&#128737; Administrator</span>
+{% elif session.get('role') == 'Security Analyst' %}
+<span class="role-badge role-badge-analyst" title="You are signed in as Security Analyst">&#128269; Security Analyst</span>
+{% endif %}

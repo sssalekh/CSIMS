@@ -230,7 +230,7 @@
     </style>
 </head>
 
-<body>
+<body class="{{ role_theme }}">
 
 <div class="app-layout">
 
@@ -256,9 +256,14 @@
                 <span class="nav-icon">◈</span>
                 Incidents
             </a>
+            
+                <a href="{{ url_for('analytics') }}" class="nav-link">
+                    <span class="nav-icon">▤</span>
+                    Analytics
+                </a>
 
             {% if session.get('role') == 'Administrator' %}
-            <div class="sidebar-section">ADMINISTRATION</div>
+            <div class="sidebar-section">ADMINISTRATION <span class="admin-only">Admin only</span></div>
 
             <a href="{{ url_for('rules') }}" class="nav-link active">
                 <span class="nav-icon">⚙</span>
@@ -307,6 +312,7 @@
             </div>
 
             <div class="topbar-right">
+                {% include "partials/role_badge.html" %}
 
                 <div class="user-avatar">
                     {{ session.get('user', 'U')[0]|upper }}

@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <title>Recovery Code | Cybersecurity IMS</title>
+
+    <link rel="stylesheet"
+        href="{{ url_for('static', filename='style.css') }}">
+</head>
+
+<body>
+
+<div class="login-page">
+
+    <main class="login-box">
+
+        <div style="margin-bottom: 18px;">
+
+            <svg
+                width="68"
+                height="68"
+                viewBox="0 0 64 64"
+                fill="none"
+                xmlns="http://www.w3.org/2000/svg"
+                aria-hidden="true"
+            >
+                <path
+                    d="M32 5L53 13V29C53 43 44 53 32 59C20 53 11 43 11 29V13L32 5Z"
+                    stroke="#2563EB"
+                    stroke-width="4.5"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                />
+                <path
+                    d="M32 21V39"
+                    stroke="#2563EB"
+                    stroke-width="5"
+                    stroke-linecap="round"
+                />
+                <path
+                    d="M23 30H41"
+                    stroke="#2563EB"
+                    stroke-width="5"
+                    stroke-linecap="round"
+                />
+            </svg>
+
+        </div>
+
+        <h1>
+            Cybersecurity Incident<br>
+            Management System
+        </h1>
+
+        <h3>Save your recovery code</h3>
+
+        <p>{{ message }}</p>
+
+        <div class="recovery-code" id="recovery-code">{{ recovery_code }}</div>
+
+        <button type="button" class="btn btn-secondary" id="copy-code">
+            Copy code
+        </button>
+
+        <div class="recovery-info">
+            <strong>Important</strong>
+            <ul>
+                <li>This code is shown <b>only once</b>. Write it down or keep it in a password manager.</li>
+                <li>If you forget your password, use it on the sign-in page: <b>Forgot password?</b></li>
+                <li>The code works only one time. After use, create a new one.</li>
+                <li>Do not keep the code on the same computer without protection.</li>
+            </ul>
+        </div>
+
+        <a href="{{ next_url }}" class="btn btn-primary">{{ next_label }}</a>
+
+    <script>
+    document.getElementById("copy-code").addEventListener("click", async (event) => {
+        const code = document.getElementById("recovery-code").textContent.trim();
+        try {
+            await navigator.clipboard.writeText(code);
+            event.target.textContent = "Copied";
+        } catch (error) {
+            event.target.textContent = "Select the code and copy it manually";
+        }
+    });
+    </script>
+
+    </main>
+
+</div>
+
+</body>
+</html>

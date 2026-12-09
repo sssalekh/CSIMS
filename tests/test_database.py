@@ -79,13 +79,13 @@ class TestDatabase(unittest.TestCase):
     def test_database_file_exists(self):
         self.assertTrue(self.test_database_path.exists())
 
-    def test_only_five_erd_entities_exist(self):
+    def test_only_six_erd_entities_exist(self):
         rows = self.connection.execute(
             """
             SELECT name
             FROM sqlite_master
             WHERE type = 'table'
-              AND name NOT LIKE 'sqlite_%'
+            AND name NOT LIKE 'sqlite_%'
             """
         ).fetchall()
 
@@ -97,6 +97,7 @@ class TestDatabase(unittest.TestCase):
             "detection_rules",
             "incident_comments",
             "incident_rules",
+            "incident_history",
         }
 
         self.assertEqual(existing_tables, expected_tables)

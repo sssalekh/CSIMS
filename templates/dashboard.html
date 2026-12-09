@@ -7,7 +7,7 @@
         <title>CSIMS | Dashboard</title>
         <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
     </head>
-    <body data-role="{{ session.get('role', '') }}">
+    <body data-role="{{ session.get('role', '') }}" class="{{ role_theme }}">
 
     <div class="app-layout">
 
@@ -33,9 +33,14 @@
                     <span class="nav-icon">◈</span>
                     Incidents
                 </a>
+                
+                <a href="{{ url_for('analytics') }}" class="nav-link">
+                    <span class="nav-icon">▤</span>
+                    Analytics
+                </a>
 
                 {% if session.get('role') == 'Administrator' %}
-                <div class="sidebar-section">ADMINISTRATION</div>
+                <div class="sidebar-section">ADMINISTRATION <span class="admin-only">Admin only</span></div>
 
                 <a href="{{ url_for('rules') }}" class="nav-link">
                     <span class="nav-icon">⚙</span>
@@ -78,6 +83,7 @@
                 </div>
 
                 <div class="topbar-right">
+                        {% include "partials/role_badge.html" %}
                     <span class="system-status">
                         <span class="status-dot"></span>
                         System Operational
@@ -97,6 +103,30 @@
                         {% endfor %}
                     {% endif %}
                 {% endwith %}
+
+                                <!-- ROLE WELCOME -->
+                {% if session.get('role') == 'Administrator' %}
+                <section class="role-welcome">
+                    <div class="role-welcome-text">
+                        <strong>Signed in as Administrator</strong>
+                        <span>You can manage incidents, user accounts and detection rules.</span>
+                    </div>
+                    <div class="role-welcome-actions">
+                        <a href="{{ url_for('admin_panel') }}" class="btn btn-secondary">Users</a>
+                        <a href="{{ url_for('rules') }}" class="btn btn-secondary">Detection Rules</a>
+                    </div>
+                </section>
+                {% else %}
+                <section class="role-welcome">
+                    <div class="role-welcome-text">
+                        <strong>Signed in as Security Analyst</strong>
+                        <span>{{ statistics.new }} new incidents are waiting for investigation.</span>
+                    </div>
+                    <div class="role-welcome-actions">
+                        <a href="{{ url_for('incidents', status='New') }}" class="btn btn-primary">Open new incidents</a>
+                    </div>
+                </section>
+                {% endif %}
 
                 <!-- STATISTICS -->
                 <section class="stats-grid">

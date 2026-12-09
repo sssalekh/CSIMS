@@ -1,4 +1,5 @@
 import os
+from datetime import datetime, timedelta, timezone
 from functools import wraps
 import threading
 import time
@@ -34,6 +35,14 @@ from storage.db import (
     get_incidents_after_id,
     get_latest_incident_id,
     get_incident_detail,
+    get_incidents_for_comparison,
+    get_incidents_between,
+    get_latest_incident_time,
+    get_incident_report_data,
+    create_recovery_code,
+    has_recovery_code,
+    reset_password_with_recovery_code,
+    get_incident_history,
     update_incident_status,
     update_incident_severity,
     add_incident_comment,
@@ -43,7 +52,15 @@ from storage.db import (
     set_user_active
 )
 
+from reports import build_incident_report, build_summary_report
 from dataset.loader import DATASET_FILE
+from analytics import (
+    ANALYTICS_PERIODS,
+    DEFAULT_PERIOD,
+    build_analytics,
+    get_period_bounds,
+    parse_time
+)
 from detection.config import DETECTION_THRESHOLDS
 from detection.rules import build_detection_rules
 from pathlib import Path
@@ -340,11 +357,12 @@ def initial_setup():
 
         else:
             try:
-                create_initial_administrator(
+                administrator_id = create_initial_administrator(
                     username=username,
                     password=password
                 )
-                
+
+                recovery_code = create_recovery_code(administrator_id)
                 # Start dataset processing after the first administrator is created.
                 try:
                     if should_process_dataset():
@@ -371,17 +389,116 @@ def initial_setup():
 
 
 
-                flash(
-                    "Administrator account created. You can now log in.",
-                    "success"
+            # The recovery code is shown only once, on this page.
+                return show_recovery_code(
+                    recovery_code,
+                    message="Administrator account created.",
+                    next_url=url_for("login"),
+                    next_label="Continue to Sign In"
                 )
-
-                return redirect(url_for("login"))
 
             except ValueError as error:
                 flash(str(error), "error")
 
     return render_template("setup.html")
+
+# ============================================================
+# PASSWORD RECOVERY
+# ============================================================
+
+def show_recovery_code(code, message, next_url, next_label):
+    """Show a new recovery code once. The browser must not cache the page."""
+
+    response = app.make_response(render_template(
+        "recovery_code.html",
+        recovery_code=code,
+        message=message,
+        next_url=next_url,
+        next_label=next_label
+    ))
+    response.headers["Cache-Control"] = "no-store"
+
+    return response
+
+
+@app.route("/forgot_password", methods=["GET", "POST"])
+def forgot_password():
+    """Let an Administrator set a new password with the recovery code.
+    Security Analysts ask their Administrator to reset the password."""
+
+    if not administrator_account_exists():
+        return redirect(url_for("initial_setup"))
+
+    if "user_id" in session:
+        return redirect(url_for("dashboard"))
+
+    if request.method == "POST":
+
+        username = request.form.get("username", "").strip()
+        recovery_code = request.form.get("recovery_code", "")
+        new_password = request.form.get("new_password", "")
+        confirm_password = request.form.get("confirm_password", "")
+
+        # The same lockout as on the login page stops guessing of codes.
+        remaining = login_lock_remaining(username)
+
+        if remaining:
+            flash(lockout_message(remaining), "error")
+            return render_template("forgot_password.html"), 429
+
+        if len(new_password) < 8:
+            flash("Password must contain at least 8 characters.", "error")
+            return render_template("forgot_password.html")
+
+        if new_password != confirm_password:
+            flash("Passwords do not match.", "error")
+            return render_template("forgot_password.html")
+
+        if reset_password_with_recovery_code(
+            username, recovery_code, new_password
+        ):
+            clear_failed_logins(username)
+
+            flash(
+                "Password changed. The recovery code has been used, "
+                "so create a new one after you sign in.",
+                "success"
+            )
+
+            return redirect(url_for("login"))
+
+        register_failed_login(username)
+
+        remaining = login_lock_remaining(username)
+
+        if remaining:
+            flash(lockout_message(remaining), "error")
+            return render_template("forgot_password.html"), 429
+
+        flash("Invalid username or recovery code.", "error")
+
+    return render_template("forgot_password.html")
+
+
+@app.route("/recovery_code", methods=["POST"])
+@admin_required
+def new_recovery_code():
+    """Create a new recovery code. The current password is asked again."""
+
+    password = request.form.get("current_password", "")
+
+    if not authenticate_user(session.get("user", ""), password):
+        flash("The current password is incorrect.", "error")
+        return redirect(url_for("change_password_page"))
+
+    code = create_recovery_code(session["user_id"])
+
+    return show_recovery_code(
+        code,
+        message="A new recovery code was created. The old code no longer works.",
+        next_url=url_for("dashboard"),
+        next_label="Back to Dashboard"
+    )
 
 
 # ============================================================
@@ -488,7 +605,8 @@ def change_password_page():
 
     return render_template(
         "change_password.html",
-        must_change=must_change
+        must_change=must_change,
+        has_recovery_code=has_recovery_code(user["id"])
     )
 
 
@@ -529,6 +647,66 @@ def dashboard():
         latest_incident_id=get_latest_incident_id()
     )
 
+@app.context_processor
+def inject_role_theme():
+    """Give every page a CSS class for the signed-in user's role."""
+
+    role = session.get("role")
+
+    if role == "Administrator":
+        return {"role_theme": "role-admin"}
+
+    if role == "Security Analyst":
+        return {"role_theme": "role-analyst"}
+
+    return {"role_theme": ""}
+
+
+# Quick time ranges for the incident list: value -> minutes back from now.
+QUICK_TIME_RANGES = {
+    "15": ("Last 15 minutes", 15),
+    "60": ("Last hour", 60),
+    "1440": ("Last 24 hours", 1440),
+}
+
+INCIDENT_FILTER_ARGUMENTS = (
+    "q", "severity", "status", "category", "date_from", "date_to", "last"
+)
+
+
+def read_incident_filters():
+    """Read the incident list filters from the request URL."""
+
+    date_from = request.args.get("date_from")
+    date_to = request.args.get("date_to")
+
+    # A quick range replaces the manual period. Times are stored in UTC.
+    quick_range = QUICK_TIME_RANGES.get(request.args.get("last"))
+
+    if quick_range is not None:
+        start = datetime.now(timezone.utc) - timedelta(minutes=quick_range[1])
+        date_from = start.strftime("%Y-%m-%d %H:%M:%S")
+        date_to = None
+
+    return {
+        "search": request.args.get("q"),
+        "severity": request.args.get("severity"),
+        "status": request.args.get("status"),
+        "category": request.args.get("category"),
+        "date_from": date_from,
+        "date_to": date_to,
+    }
+
+
+def active_filter_arguments():
+    """Return the non-empty filter values, used to keep filters in links."""
+
+    return {
+        name: request.args.get(name)
+        for name in INCIDENT_FILTER_ARGUMENTS
+        if request.args.get(name)
+    }
+
 
 @app.route("/incidents")
 @login_required
@@ -546,6 +724,8 @@ def incidents():
         page = 1
 
     per_page = 20
+    
+    filters = read_incident_filters()
 
     filters = {
         "search": query,
@@ -592,7 +772,9 @@ def incidents():
         end_record=end_record,
         severity_options=SEVERITY_OPTIONS,
         status_options=STATUS_OPTIONS,
-        category_options=CATEGORY_OPTIONS
+        category_options=CATEGORY_OPTIONS,
+        quick_time_ranges=QUICK_TIME_RANGES,
+        filter_arguments=active_filter_arguments()
     )
 
 
@@ -608,10 +790,7 @@ def dashboard_updates():
 
     new_incidents = get_incidents_after_id(
         after_id=after_id,
-        search=request.args.get("q"),
-        severity=request.args.get("severity"),
-        status=request.args.get("status"),
-        category=request.args.get("category"),
+        **read_incident_filters(),
         limit=500
     )
 
@@ -642,11 +821,393 @@ def incident_detail(id):
     if result is None:
         abort(404)
 
+    rules = add_rule_codes(result["rules"])
+    timeline, response_times = build_incident_timeline(
+        result["incident"], rules, get_incident_history(id)
+    )
+
     return render_template(
         "incident_detail.html",
         incident=result["incident"],
-        rules=add_rule_codes(result["rules"]),
-        comments=result["comments"]
+        rules=rules,
+        comments=result["comments"],
+        timeline=timeline,
+        response_times=response_times
+    )
+
+
+# Status -> name of the response time measured from detection.
+RESPONSE_TIME_LABELS = {
+    "In Progress": "Time to start",
+    "Resolved": "Time to resolve",
+    "Closed": "Time to close",
+}
+
+
+def build_incident_timeline(incident, rules, history):
+    """
+    Prepare the incident history for display: the detection event first,
+    then every recorded change, and the response times measured from
+    the detection time.
+    """
+
+    rule_codes = ", ".join(rule.get("code") or rule["name"] for rule in rules)
+
+    timeline = [{
+        "time": incident["detected_at"],
+        "user": "System",
+        "role": "Detection engine",
+        "kind": "detected",
+        "text": f"Incident detected by rule {rule_codes or '-'}",
+    }]
+
+    detected = parse_detection_time(incident["detected_at"])
+    response_times = []
+
+    for entry in history:
+        if entry["action"] == "Status changed":
+            kind = "status"
+            text = f"Status changed: {entry['old_value']} → {entry['new_value']}"
+        elif entry["action"] == "Severity changed":
+            kind = "severity"
+            text = (
+                f"Severity changed: {entry['old_value']} → {entry['new_value']}"
+            )
+        else:
+            kind = "comment"
+            text = "Comment added"
+
+        timeline.append({
+            "time": entry["created_at"],
+            "user": entry["username"],
+            "role": entry["role"],
+            "kind": kind,
+            "text": text,
+        })
+
+        label = RESPONSE_TIME_LABELS.get(entry["new_value"])
+        changed = parse_detection_time(entry["created_at"])
+
+        if kind == "status" and label and detected and changed:
+            response_times.append({
+                "label": label,
+                "value": format_duration(
+                    max(0, (changed - detected).total_seconds())
+                ),
+            })
+
+    return timeline, response_times
+    
+# ============================================================
+# PDF REPORTS
+# ============================================================
+
+def describe_filters():
+    """Write the active incident filters as text for the report."""
+
+    labels = {
+        "q": "Search",
+        "severity": "Severity",
+        "status": "Status",
+        "category": "Category",
+        "date_from": "From (UTC)",
+        "date_to": "To (UTC)",
+    }
+
+    parts = []
+
+    for name, value in active_filter_arguments().items():
+        if name == "last" and value in QUICK_TIME_RANGES:
+            parts.append(QUICK_TIME_RANGES[value][0])
+        elif name in labels:
+            parts.append(f"{labels[name]}: {value.replace('T', ' ')}")
+
+    return "; ".join(parts)
+
+
+def pdf_response(content, file_name):
+    """Send PDF bytes to the browser as a file download."""
+
+    return app.response_class(
+        content,
+        mimetype="application/pdf",
+        headers={
+            "Content-Disposition": f'attachment; filename="{file_name}"'
+        }
+    )
+
+
+def report_author():
+    return f"{session.get('user', 'unknown')} ({session.get('role', '')})"
+
+
+@app.route("/reports/summary.pdf")
+@login_required
+def summary_report():
+    """PDF summary of the incidents that match the current filters."""
+
+    data = get_incident_report_data(**read_incident_filters(), limit=50)
+
+    content = build_summary_report(data, describe_filters(), report_author())
+
+    file_date = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M")
+    return pdf_response(content, f"csims_summary_{file_date}.pdf")
+
+
+@app.route("/incident/<int:id>/report.pdf")
+@login_required
+def incident_report(id):
+    """PDF report of one incident."""
+
+    result = get_incident_detail(id)
+
+    if result is None:
+        abort(404)
+
+    rules = add_rule_codes(result["rules"])
+    timeline, response_times = build_incident_timeline(
+        result["incident"], rules, get_incident_history(id)
+    )
+
+    content = build_incident_report(
+        result["incident"],
+        rules,
+        result["comments"],
+        report_author(),
+        timeline,
+        response_times
+    )
+
+    return pdf_response(content, f"csims_incident_{id}.pdf")
+
+
+# ============================================================
+# ANALYTICS
+# ============================================================
+
+@app.route("/analytics")
+@login_required
+def analytics():
+    """Charts that compare the selected period with the period before it."""
+
+    period = request.args.get("period", DEFAULT_PERIOD)
+    if period not in ANALYTICS_PERIODS:
+        period = DEFAULT_PERIOD
+
+    # The period can end now or at the newest incident. The second option
+    # is useful when the dataset was processed some time ago.
+    end_mode = request.args.get("end", "now")
+    if end_mode not in ("now", "latest"):
+        end_mode = "now"
+
+    end_time = datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0)
+
+    if end_mode == "latest":
+        latest = parse_time(get_latest_incident_time())
+        if latest is not None:
+            end_time = latest
+
+    previous_start, _, _ = get_period_bounds(period, end_time)
+
+    incidents_in_range = get_incidents_between(
+        previous_start.strftime("%Y-%m-%d %H:%M:%S"),
+        end_time.strftime("%Y-%m-%d %H:%M:%S")
+    )
+
+    return render_template(
+        "analytics.html",
+        analytics=build_analytics(incidents_in_range, period, end_time),
+        periods=ANALYTICS_PERIODS,
+        period=period,
+        period_label=ANALYTICS_PERIODS[period][0],
+        end_mode=end_mode
+    )
+
+# ============================================================
+# INCIDENT COMPARISON
+# ============================================================
+
+MAX_COMPARED_INCIDENTS = 5
+
+# Rows of the comparison table: (label, incident key).
+COMPARISON_FIELDS = [
+    ("Category", "category"),
+    ("Severity", "severity"),
+    ("Status", "status"),
+    ("Detected at (UTC)", "detected_at"),
+    ("Time after first incident", "time_after_first"),
+    ("Source record ID", "source_record_id"),
+    ("Matched rules", "rules_text"),
+    ("Protocol", "proto"),
+    ("Service", "service"),
+    ("Connection state", "state"),
+    ("Source bytes", "sbytes"),
+    ("Destination bytes", "dbytes"),
+    ("Source load (bits/s)", "sload"),
+    ("TCP round-trip time (s)", "tcprtt"),
+    ("Comments", "comment_count"),
+]
+
+# These values are different for every incident, so they are not marked.
+NOT_MARKED_FIELDS = {"detected_at", "time_after_first", "source_record_id"}
+
+
+def parse_detection_time(value):
+    """Read a SQLite timestamp such as '2026-12-08 20:15:30'."""
+
+    try:
+        return datetime.strptime(str(value), "%Y-%m-%d %H:%M:%S")
+    except (TypeError, ValueError):
+        return None
+
+
+def format_duration(seconds):
+    """Show a number of seconds as '1 h 5 min 3 s'."""
+
+    seconds = int(seconds)
+    hours, rest = divmod(seconds, 3600)
+    minutes, seconds = divmod(rest, 60)
+
+    parts = []
+    if hours:
+        parts.append(f"{hours} h")
+    if minutes:
+        parts.append(f"{minutes} min")
+    if seconds or not parts:
+        parts.append(f"{seconds} s")
+
+    return " ".join(parts)
+
+
+def format_compare_value(value):
+    """Show empty values as a dash and large numbers with separators."""
+
+    if value is None or value == "":
+        return "—"
+
+    if isinstance(value, float):
+        return f"{value:,.6f}".rstrip("0").rstrip(".")
+
+    if isinstance(value, int):
+        return f"{value:,}"
+
+    return str(value)
+
+
+def build_comparison(incidents):
+    """Prepare comparison rows and statistics for the selected incidents."""
+
+    first_time = parse_detection_time(incidents[0]["detected_at"])
+
+    for incident in incidents:
+        incident["rules_text"] = ", ".join(
+            RULE_CODES.get(name, name) for name in incident["rule_names"]
+        )
+
+        detected = parse_detection_time(incident["detected_at"])
+
+        if first_time and detected:
+            incident["time_after_first"] = format_duration(
+                (detected - first_time).total_seconds()
+            )
+        else:
+            incident["time_after_first"] = None
+
+    rows = []
+
+    for label, key in COMPARISON_FIELDS:
+        values = [incident.get(key) for incident in incidents]
+
+        rows.append({
+            "label": label,
+            "cells": [format_compare_value(value) for value in values],
+            "different": (
+                key not in NOT_MARKED_FIELDS
+                and len(set(values)) > 1
+            ),
+        })
+
+    times = [
+        parse_detection_time(incident["detected_at"])
+        for incident in incidents
+    ]
+    times = [value for value in times if value]
+
+    def count_by(key):
+        counts = {}
+        for incident in incidents:
+            counts[incident[key]] = counts.get(incident[key], 0) + 1
+        return counts
+
+    def average(key):
+        values = [
+            incident[key]
+            for incident in incidents
+            if incident.get(key) is not None
+        ]
+        if not values:
+            return None
+        return round(sum(values) / len(values), 1)
+
+    common_rules = set(incidents[0]["rule_names"])
+    for incident in incidents[1:]:
+        common_rules &= set(incident["rule_names"])
+
+    statistics = {
+        "count": len(incidents),
+        "time_span": (
+            format_duration((max(times) - min(times)).total_seconds())
+            if times else None
+        ),
+        "by_severity": count_by("severity"),
+        "by_category": count_by("category"),
+        "by_status": count_by("status"),
+        "common_rules": sorted(
+            RULE_CODES.get(name, name) for name in common_rules
+        ),
+        "average_sbytes": format_compare_value(average("sbytes")),
+        "average_dbytes": format_compare_value(average("dbytes")),
+        "different_rows": sum(1 for row in rows if row["different"]),
+    }
+
+    return rows, statistics
+
+
+@app.route("/incidents/compare")
+@login_required
+def compare_incidents():
+    """Show the selected incidents side by side."""
+
+    incident_ids = []
+
+    for value in request.args.getlist("ids"):
+        try:
+            incident_ids.append(int(value))
+        except (TypeError, ValueError):
+            continue
+
+    incident_ids = list(dict.fromkeys(incident_ids))
+
+    if len(incident_ids) < 2 or len(incident_ids) > MAX_COMPARED_INCIDENTS:
+        flash(
+            f"Select from 2 to {MAX_COMPARED_INCIDENTS} incidents to compare.",
+            "error"
+        )
+        return redirect(url_for("incidents"))
+
+    selected = get_incidents_for_comparison(incident_ids)
+
+    if len(selected) < 2:
+        flash("Some selected incidents were not found.", "error")
+        return redirect(url_for("incidents"))
+
+    rows, statistics = build_comparison(selected)
+
+    return render_template(
+        "compare.html",
+        incidents=selected,
+        rows=rows,
+        statistics=statistics
     )
 
 
@@ -655,7 +1216,7 @@ def incident_detail(id):
 def update_status(id, status):
 
     try:
-        update_incident_status(id, status)
+        update_incident_status(id, status, user_id=session["user_id"])
 
 
         flash("Incident status updated.", "success")
@@ -671,7 +1232,7 @@ def update_status(id, status):
 def close_incident(id):
 
     try:
-        update_incident_status(id, "Closed")
+        update_incident_status(id, "Closed", user_id=session["user_id"])
 
         flash("Incident closed.", "success")
 
@@ -688,7 +1249,7 @@ def update_severity(id):
     severity = request.form.get("severity", "")
 
     try:
-        update_incident_severity(id, severity)
+        update_incident_severity(id, severity, user_id=session["user_id"])
 
         flash("Incident severity updated.", "success")
 

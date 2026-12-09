@@ -348,7 +348,7 @@
     </style>
 </head>
 
-<body>
+<body class="{{ role_theme }}">
 
 <div class="app-layout">
 
@@ -374,9 +374,14 @@
                 <span class="nav-icon">◈</span>
                 Incidents
             </a>
+            
+                <a href="{{ url_for('analytics') }}" class="nav-link">
+                    <span class="nav-icon">▤</span>
+                    Analytics
+                </a>
 
             {% if session.get('role') == 'Administrator' %}
-            <div class="sidebar-section">ADMINISTRATION</div>
+            <div class="sidebar-section">ADMINISTRATION <span class="admin-only">Admin only</span></div>
 
             <a href="{{ url_for('rules') }}" class="nav-link">
                 <span class="nav-icon">⚙</span>
@@ -443,6 +448,7 @@
             </div>
 
             <div class="topbar-right">
+                {% include "partials/role_badge.html" %}
 
                 <div class="user-avatar">
                     {{ session.get('user', 'U')[0]|upper }}
@@ -488,10 +494,17 @@
                         </p>
                     </div>
 
-                    <a href="{{ url_for('incidents') }}"
-                    class="back-link">
-                        ← Back to Incidents
-                    </a>
+                    <div class="heading-actions">
+                        <a href="{{ url_for('incident_report', id=incident.id) }}"
+                        class="btn btn-secondary">
+                            &#11015; PDF report
+                        </a>
+
+                        <a href="{{ url_for('incidents') }}"
+                        class="back-link">
+                            ← Back to Incidents
+                        </a>
+                    </div>
 
                 </div>
 
@@ -843,6 +856,46 @@
                         </div>
 
                     </div>
+
+                </div>
+
+                
+                <!-- INCIDENT HISTORY (AUDIT TRAIL) -->
+                <div class="detail-card history-card">
+
+                    <div class="history-header">
+                        <h2>Incident History</h2>
+
+                        {% if response_times %}
+                        <div class="response-times">
+                            {% for item in response_times %}
+                            <span class="response-time">
+                                {{ item.label }}: <strong>{{ item.value }}</strong>
+                            </span>
+                            {% endfor %}
+                        </div>
+                        {% endif %}
+                    </div>
+
+                    <ol class="history-list">
+                        {% for event in timeline %}
+                        <li class="history-item history-{{ event.kind }}">
+                            <span class="history-dot"></span>
+                            <div class="history-body">
+                                <div class="history-text">{{ event.text }}</div>
+                                <div class="history-meta">
+                                    {{ event.time }} UTC ·
+                                    <strong>{{ event.user }}</strong>
+                                    ({{ event.role }})
+                                </div>
+                            </div>
+                        </li>
+                        {% endfor %}
+                    </ol>
+
+                    <p class="history-note">
+                        The history is recorded automatically and cannot be edited.
+                    </p>
 
                 </div>
 

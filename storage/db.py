@@ -1,3 +1,5 @@
+from datetime import datetime
+import secrets
 import sqlite3
 from pathlib import Path
 
@@ -94,6 +96,11 @@ def initialize_database():
                 CHECK (must_change_password IN (0, 1))
                 """
             )
+        # Migrate users.recovery_code_hash.
+        if "recovery_code_hash" not in user_columns:
+            connection.execute(
+                "ALTER TABLE users ADD COLUMN recovery_code_hash VARCHAR(255)"
+            )
 
         # Migrate incidents.category.
         incident_columns = {
@@ -107,6 +114,13 @@ def initialize_database():
             connection.execute(
                 "ALTER TABLE incidents ADD COLUMN category TEXT"
             )
+            
+        # Migrate incident connection features.
+        for column, column_type, _ in INCIDENT_FEATURE_COLUMNS.values():
+            if column not in incident_columns:
+                connection.execute(
+                    f"ALTER TABLE incidents ADD COLUMN {column} {column_type}"
+                )
 
         # Migrate detection_rules.category.
         rule_columns = {
@@ -635,8 +649,8 @@ def delete_user(user_id):
     """
     Delete a user account while preserving comment authorship.
 
-    Users without comments are physically deleted.
-    Users with comments are anonymized and deactivated.
+    Users without comments and history entries are physically deleted.
+    Other users are anonymized and deactivated.
     """
 
     connection = get_connection()
@@ -673,16 +687,17 @@ def delete_user(user_id):
                     "Cannot delete the last active administrator."
                 )
 
-        comment_count = connection.execute(
+        # Comments and history entries must keep their author.
+        activity_count = connection.execute(
             """
-            SELECT COUNT(*)
-            FROM incident_comments
-            WHERE user_id = ?
+            SELECT
+                (SELECT COUNT(*) FROM incident_comments WHERE user_id = ?)
+                + (SELECT COUNT(*) FROM incident_history WHERE user_id = ?)
             """,
-            (user_id,)
+            (user_id, user_id)
         ).fetchone()[0]
 
-        if comment_count > 0:
+        if activity_count > 0:
             connection.execute(
                 """
                 UPDATE users
@@ -912,6 +927,50 @@ def get_detection_rule_database_ids(rules):
 # INCIDENT STORAGE
 # ============================================================
 
+# Connection features copied from the dataset record into the incident.
+# Dataset column -> (incident column, SQL type, Python type).
+# They are used only to compare incidents, detection does not use them.
+INCIDENT_FEATURE_COLUMNS = {
+    "proto": ("proto", "VARCHAR(20)", str),
+    "service": ("service", "VARCHAR(20)", str),
+    "state": ("state", "VARCHAR(10)", str),
+    "sbytes": ("sbytes", "INTEGER", int),
+    "dbytes": ("dbytes", "INTEGER", int),
+    "Sload": ("sload", "REAL", float),
+    "tcprtt": ("tcprtt", "REAL", float),
+}
+
+
+def extract_incident_features(records, source_record_id):
+    """Return the connection features of one dataset record."""
+
+    values = {
+        column: None
+        for column, _, _ in INCIDENT_FEATURE_COLUMNS.values()
+    }
+
+    row = records.loc[source_record_id]
+
+    for feature, (column, _, value_type) in INCIDENT_FEATURE_COLUMNS.items():
+        if feature not in records.columns:
+            continue
+
+        value = row[feature]
+
+        try:
+            if value is None or value != value:  # empty or NaN
+                continue
+
+            if value_type is str:
+                text = str(value).strip().lower()
+                values[column] = text if text and text != "-" else None
+            else:
+                values[column] = value_type(float(value))
+
+        except (TypeError, ValueError):
+            values[column] = None
+
+    return values
 
 def save_detection_results(
     incidents,
@@ -1081,6 +1140,8 @@ def save_detection_results(
                 if rule.description
             )
 
+            features = extract_incident_features(records, source_record_id)
+
             # insert one incident
             cursor = connection.execute(
                 """
@@ -1089,15 +1150,29 @@ def save_detection_results(
                     category,
                     severity,
                     status,
-                    description
+                    description,
+                    proto,
+                    service,
+                    state,
+                    sbytes,
+                    dbytes,
+                    sload,
+                    tcprtt
                 )
-                VALUES (?, ?, ?, 'New', ?)
+                VALUES (?, ?, ?, 'New', ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     source_record_id,
                     category,
                     severity,
-                    description
+                    description,
+                    features["proto"],
+                    features["service"],
+                    features["state"],
+                    features["sbytes"],
+                    features["dbytes"],
+                    features["sload"],
+                    features["tcprtt"]
                 )
             )
 
@@ -1130,12 +1205,41 @@ def save_detection_results(
         if owns_connection:
             connection.close()
 
+def normalise_filter_datetime(value, end_of_minute=False):
+    """
+    Convert a time filter value such as '2026-11-27T20:50' into the
+    stored format '2026-11-27 20:50:00'. Invalid values return None,
+    so an unknown filter value is ignored instead of causing an error.
+    """
+
+    if not value or not str(value).strip():
+        return None
+
+    text = str(value).strip().replace("T", " ")
+
+    for pattern in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d"):
+        try:
+            moment = datetime.strptime(text, pattern)
+        except ValueError:
+            continue
+
+        if pattern == "%Y-%m-%d" and end_of_minute:
+            moment = moment.replace(hour=23, minute=59, second=59)
+        elif pattern == "%Y-%m-%d %H:%M" and end_of_minute:
+            moment = moment.replace(second=59)
+
+        return moment.strftime("%Y-%m-%d %H:%M:%S")
+
+    return None
+
 
 def get_incidents_page(
     search=None,
     severity=None,
     status=None,
     category=None,
+    date_from=None,
+    date_to=None,
     limit=20,
     offset=0
 ):
@@ -1173,6 +1277,17 @@ def get_incidents_page(
         if category in VALID_CATEGORIES:
             where_clause += " AND incidents.category = ?"
             parameters.append(category)
+            
+        date_from = normalise_filter_datetime(date_from)
+        date_to = normalise_filter_datetime(date_to, end_of_minute=True)
+
+        if date_from:
+            where_clause += " AND incidents.created_at >= ?"
+            parameters.append(date_from)
+
+        if date_to:
+            where_clause += " AND incidents.created_at <= ?"
+            parameters.append(date_to)
 
         total = connection.execute(
             f"""
@@ -1249,6 +1364,8 @@ def get_incidents_after_id(
     severity=None,
     status=None,
     category=None,
+    date_from=None,
+    date_to=None,
     limit=500
 ):
     """Return newly created incidents after an ID, in ascending order."""
@@ -1305,6 +1422,17 @@ def get_incidents_after_id(
         if category in VALID_CATEGORIES:
             query += " AND incidents.category = ?"
             parameters.append(category)
+            
+        date_from = normalise_filter_datetime(date_from)
+        date_to = normalise_filter_datetime(date_to, end_of_minute=True)
+
+        if date_from:
+            query += " AND incidents.created_at >= ?"
+            parameters.append(date_from)
+
+        if date_to:
+            query += " AND incidents.created_at <= ?"
+            parameters.append(date_to)
 
         query += """
             ORDER BY incidents.incident_id ASC
@@ -1338,7 +1466,14 @@ def get_incident_detail(incident_id):
                 status,
                 description,
                 created_at AS detected_at,
-                created_at
+                created_at,
+                proto,
+                service,
+                state,
+                sbytes,
+                dbytes,
+                sload,
+                tcprtt
             FROM incidents
             WHERE incident_id = ?
             """,
@@ -1391,9 +1526,73 @@ def get_incident_detail(incident_id):
     finally:
         connection.close()
 
+def get_incidents_for_comparison(incident_ids):
+    """Return the selected incidents with features, rules and comment count."""
+
+    incident_ids = sorted({int(incident_id) for incident_id in incident_ids})
+
+    if not incident_ids:
+        return []
+
+    placeholders = ", ".join("?" for _ in incident_ids)
+
+    connection = get_connection()
+
+    try:
+        rows = connection.execute(
+            f"""
+            SELECT
+                incident_id AS id,
+                source_record_id,
+                category,
+                severity,
+                status,
+                description,
+                created_at AS detected_at,
+                proto,
+                service,
+                state,
+                sbytes,
+                dbytes,
+                sload,
+                tcprtt,
+                (
+                    SELECT COUNT(*)
+                    FROM incident_comments
+                    WHERE incident_comments.incident_id =
+                        incidents.incident_id
+                ) AS comment_count
+            FROM incidents
+            WHERE incident_id IN ({placeholders})
+            ORDER BY created_at ASC, incident_id ASC
+            """,
+            incident_ids
+        ).fetchall()
+
+        incidents = [dict(row) for row in rows]
+
+        for incident in incidents:
+            rules = connection.execute(
+                """
+                SELECT detection_rules.name
+                FROM incident_rules
+                JOIN detection_rules
+                    ON detection_rules.rule_id = incident_rules.rule_id
+                WHERE incident_rules.incident_id = ?
+                ORDER BY detection_rules.rule_id
+                """,
+                (incident["id"],)
+            ).fetchall()
+
+            incident["rule_names"] = [row["name"] for row in rules]
+
+        return incidents
+
+    finally:
+        connection.close()
 
 
-def update_incident_status(incident_id, status):
+def update_incident_status(incident_id, status, user_id=None):
     """
     Update incident status according to the defined lifecycle.
 
@@ -1455,6 +1654,11 @@ def update_incident_status(incident_id, status):
             (status, incident_id)
         )
 
+        add_history_entry(
+            connection, incident_id, user_id,
+            "Status changed", current_status, status
+        )
+
         connection.commit()
 
     except Exception:
@@ -1465,9 +1669,8 @@ def update_incident_status(incident_id, status):
         connection.close()
 
 
-
-def update_incident_severity(incident_id, severity):
-    """Update incident severity."""
+def update_incident_severity(incident_id, severity, user_id=None):
+    """Update incident severity and record the change in the history."""
 
     if severity not in VALID_SEVERITIES:
         raise ValueError("Invalid incident severity.")
@@ -1475,7 +1678,25 @@ def update_incident_severity(incident_id, severity):
     connection = get_connection()
 
     try:
-        cursor = connection.execute(
+        connection.execute("BEGIN IMMEDIATE")
+
+        incident = connection.execute(
+            """
+            SELECT severity
+            FROM incidents
+            WHERE incident_id = ?
+            """,
+            (incident_id,)
+        ).fetchone()
+
+        if incident is None:
+            raise ValueError("Incident not found.")
+
+        if incident["severity"] == severity:
+            connection.rollback()
+            return
+
+        connection.execute(
             """
             UPDATE incidents
             SET severity = ?
@@ -1484,8 +1705,10 @@ def update_incident_severity(incident_id, severity):
             (severity, incident_id)
         )
 
-        if cursor.rowcount == 0:
-            raise ValueError("Incident not found.")
+        add_history_entry(
+            connection, incident_id, user_id,
+            "Severity changed", incident["severity"], severity
+        )
 
         connection.commit()
 
@@ -1495,7 +1718,6 @@ def update_incident_severity(incident_id, severity):
 
     finally:
         connection.close()
-
 
 
 def add_incident_comment(incident_id, user_id, comment):
@@ -1544,6 +1766,10 @@ def add_incident_comment(incident_id, user_id, comment):
             VALUES (?, ?, ?)
             """,
             (incident_id, user_id, comment)
+        )
+
+        add_history_entry(
+            connection, incident_id, user_id, "Comment added"
         )
 
         connection.commit()
@@ -1606,6 +1832,382 @@ def get_dashboard_statistics():
                 for key in incident_counts.keys()
             }
         }
+
+    finally:
+        connection.close()
+        
+# ============================================================
+# ANALYTICS
+# ============================================================
+
+def get_incidents_between(date_from, date_to):
+    """Return detection time, category, severity and status of incidents
+    detected between two UTC timestamps ('YYYY-MM-DD HH:MM:SS')."""
+
+    connection = get_connection()
+
+    try:
+        rows = connection.execute(
+            """
+            SELECT
+                created_at AS detected_at,
+                category,
+                severity,
+                status
+            FROM incidents
+            WHERE created_at >= ? AND created_at <= ?
+            ORDER BY created_at ASC
+            """,
+            (date_from, date_to)
+        ).fetchall()
+
+        return [dict(row) for row in rows]
+
+    finally:
+        connection.close()
+
+
+def get_latest_incident_time():
+    """Return the detection time of the newest incident, or None."""
+
+    connection = get_connection()
+
+    try:
+        row = connection.execute(
+            "SELECT MAX(created_at) FROM incidents"
+        ).fetchone()
+
+        return row[0]
+
+    finally:
+        connection.close()
+        
+
+
+# ============================================================
+# REPORTS
+# ============================================================
+
+def get_incident_report_data(
+    search=None,
+    severity=None,
+    status=None,
+    category=None,
+    date_from=None,
+    date_to=None,
+    limit=50
+):
+    """Return counts and the first incidents for the PDF summary report.
+    The filters work in the same way as on the incident list."""
+
+    connection = get_connection()
+
+    try:
+        where_clause = "WHERE 1 = 1"
+        parameters = []
+
+        if search and search.strip():
+            pattern = f"%{search.strip()}%"
+            where_clause += """
+                AND (
+                    CAST(incident_id AS TEXT) LIKE ?
+                    OR category LIKE ?
+                    OR description LIKE ?
+                    OR CAST(source_record_id AS TEXT) LIKE ?
+                )
+            """
+            parameters.extend([pattern] * 4)
+
+        if severity in VALID_SEVERITIES:
+            where_clause += " AND severity = ?"
+            parameters.append(severity)
+
+        if status in VALID_STATUSES:
+            where_clause += " AND status = ?"
+            parameters.append(status)
+
+        if category in VALID_CATEGORIES:
+            where_clause += " AND category = ?"
+            parameters.append(category)
+
+        date_from = normalise_filter_datetime(date_from)
+        date_to = normalise_filter_datetime(date_to, end_of_minute=True)
+
+        if date_from:
+            where_clause += " AND created_at >= ?"
+            parameters.append(date_from)
+
+        if date_to:
+            where_clause += " AND created_at <= ?"
+            parameters.append(date_to)
+
+        def count_by(column):
+            rows = connection.execute(
+                f"""
+                SELECT {column} AS name, COUNT(*) AS total
+                FROM incidents
+                {where_clause}
+                GROUP BY {column}
+                """,
+                parameters
+            ).fetchall()
+            return {row["name"]: row["total"] for row in rows}
+
+        period = connection.execute(
+            f"""
+            SELECT
+                COUNT(*) AS total,
+                MIN(created_at) AS first_detected,
+                MAX(created_at) AS last_detected
+            FROM incidents
+            {where_clause}
+            """,
+            parameters
+        ).fetchone()
+
+        incidents = connection.execute(
+            f"""
+            SELECT
+                incident_id AS id,
+                source_record_id,
+                category,
+                severity,
+                status,
+                created_at AS detected_at
+            FROM incidents
+            {where_clause}
+            ORDER BY created_at DESC, incident_id DESC
+            LIMIT ?
+            """,
+            parameters + [int(limit)]
+        ).fetchall()
+
+        return {
+            "total": period["total"],
+            "first_detected": period["first_detected"],
+            "last_detected": period["last_detected"],
+            "by_severity": count_by("severity"),
+            "by_status": count_by("status"),
+            "by_category": count_by("category"),
+            "incidents": [dict(row) for row in incidents],
+        }
+
+    finally:
+        connection.close()
+    
+
+
+# ============================================================
+# PASSWORD RECOVERY
+# ============================================================
+
+# Letters and digits that are easy to read: no O/0 and no I/1.
+RECOVERY_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+
+
+def normalise_recovery_code(code):
+    """Ignore spaces, dashes and letter case, so 'abcd-efgh' == 'ABCDEFGH'."""
+
+    return "".join(
+        character for character in str(code or "").upper()
+        if character.isalnum()
+    )
+
+
+def generate_recovery_code():
+    """Return a random code like 'K7QM-2XPA-9RTW-H4NC' (16 characters)."""
+
+    characters = "".join(
+        secrets.choice(RECOVERY_CODE_ALPHABET) for _ in range(16)
+    )
+
+    return "-".join(
+        characters[index:index + 4] for index in range(0, 16, 4)
+    )
+
+
+def create_recovery_code(user_id):
+    """
+    Create a new recovery code for an Administrator.
+
+    Only the hash is stored, like a password. The plain code is returned
+    once, to be shown to the Administrator. A new code replaces the old one.
+    """
+
+    code = generate_recovery_code()
+    code_hash = generate_password_hash(normalise_recovery_code(code))
+
+    connection = get_connection()
+
+    try:
+        cursor = connection.execute(
+            """
+            UPDATE users
+            SET recovery_code_hash = ?
+            WHERE user_id = ?
+            AND role = 'Administrator'
+            AND is_active = 1
+            """,
+            (code_hash, user_id)
+        )
+
+        if cursor.rowcount == 0:
+            raise ValueError(
+                "Only an active Administrator can have a recovery code."
+            )
+
+        connection.commit()
+        return code
+
+    except Exception:
+        connection.rollback()
+        raise
+
+    finally:
+        connection.close()
+
+
+def has_recovery_code(user_id):
+    """Return True if the user has an unused recovery code."""
+
+    connection = get_connection()
+
+    try:
+        row = connection.execute(
+            "SELECT recovery_code_hash FROM users WHERE user_id = ?",
+            (user_id,)
+        ).fetchone()
+
+        return bool(row and row["recovery_code_hash"])
+
+    finally:
+        connection.close()
+
+
+def reset_password_with_recovery_code(username, recovery_code, new_password):
+    """
+    Set a new Administrator password using the recovery code.
+
+    Returns True on success and False if the username or the code is wrong.
+    The code can be used only once: it is deleted after a successful reset.
+    """
+
+    if not new_password or len(new_password) < MIN_PASSWORD_LENGTH:
+        raise ValueError("Password must be at least 8 characters long.")
+
+    code = normalise_recovery_code(recovery_code)
+
+    connection = get_connection()
+
+    try:
+        connection.execute("BEGIN IMMEDIATE")
+
+        user = connection.execute(
+            """
+            SELECT user_id, recovery_code_hash
+            FROM users
+            WHERE username = ?
+            AND role = 'Administrator'
+            AND is_active = 1
+            """,
+            ((username or "").strip(),)
+        ).fetchone()
+
+        if (
+            user is None
+            or not user["recovery_code_hash"]
+            or not code
+            or not check_password_hash(user["recovery_code_hash"], code)
+        ):
+            connection.rollback()
+            return False
+
+        connection.execute(
+            """
+            UPDATE users
+            SET password_hash = ?,
+                must_change_password = 0,
+                recovery_code_hash = NULL
+            WHERE user_id = ?
+            """,
+            (generate_password_hash(new_password), user["user_id"])
+        )
+
+        connection.commit()
+        return True
+
+    except Exception:
+        connection.rollback()
+        raise
+
+    finally:
+        connection.close()
+        
+
+# ============================================================
+# INCIDENT HISTORY (AUDIT TRAIL)
+# ============================================================
+
+def add_history_entry(
+    connection,
+    incident_id,
+    user_id,
+    action,
+    old_value=None,
+    new_value=None
+):
+    """
+    Record one change of an incident.
+
+    It uses the connection of the change itself, so the change and its
+    history entry are saved together or not at all. Changes made without
+    a known user (for example by scripts) are not recorded.
+    """
+
+    if user_id is None:
+        return
+
+    connection.execute(
+        """
+        INSERT INTO incident_history (
+            incident_id,
+            user_id,
+            action,
+            old_value,
+            new_value
+        )
+        VALUES (?, ?, ?, ?, ?)
+        """,
+        (incident_id, user_id, action, old_value, new_value)
+    )
+
+
+def get_incident_history(incident_id):
+    """Return the history of one incident, oldest entry first."""
+
+    connection = get_connection()
+
+    try:
+        rows = connection.execute(
+            """
+            SELECT
+                incident_history.action,
+                incident_history.old_value,
+                incident_history.new_value,
+                incident_history.created_at,
+                users.username,
+                users.role
+            FROM incident_history
+            JOIN users
+                ON users.user_id = incident_history.user_id
+            WHERE incident_history.incident_id = ?
+            ORDER BY incident_history.created_at ASC,
+                    incident_history.history_id ASC
+            """,
+            (incident_id,)
+        ).fetchall()
+
+        return [dict(row) for row in rows]
 
     finally:
         connection.close()
