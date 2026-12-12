@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 from app import app
 import storage.db as database
+from tests.two_factor_helper import complete_two_factor
 
 
 PASSWORD = "TestPassword123!"
@@ -71,11 +72,13 @@ class TestPasswordChange(unittest.TestCase):
 
     def log_in(self, username, password):
         token = self.csrf_token("/")
-        return self.client.post("/", data={
+        response = self.client.post("/", data={
             "csrf_token": token,
             "username": username,
             "password": password,
         })
+        complete_two_factor(self.client)
+        return response
 
     # ---------- database layer ----------
 
@@ -106,6 +109,27 @@ class TestPasswordChange(unittest.TestCase):
         with self.assertRaises(ValueError):
             database.change_password(self.analyst_id, PASSWORD, PASSWORD)
 
+    def test_password_policy(self):
+        self.assertTrue(database.password_follows_rules("Strong#Pass1"))
+
+        for weak in [
+            "Sh#rt1a",          # too short
+            "lowercase#1",      # no uppercase letter
+            "UPPERCASE#1",      # no lowercase letter
+            "NoDigits#here",    # no digit
+            "NoSpecial123",     # no special character
+            "",
+        ]:
+            self.assertFalse(database.password_follows_rules(weak), weak)
+
+    def test_weak_password_is_rejected_everywhere(self):
+        with self.assertRaises(ValueError):
+            database.create_user("weak", "password123", "Security Analyst")
+        with self.assertRaises(ValueError):
+            database.change_password(self.analyst_id, PASSWORD, "Password123")
+        with self.assertRaises(ValueError):
+            database.reset_user_password(self.analyst_id, "temporary789")
+            
     def test_reset_password_sets_temporary_password(self):
         database.change_password(self.analyst_id, PASSWORD, NEW_PASSWORD)
         database.reset_user_password(self.analyst_id, "Temporary789!")
@@ -196,6 +220,23 @@ class TestPasswordChange(unittest.TestCase):
             "confirm_password": "Different123!",
         })
 
+        self.assertEqual(self.flag(self.analyst_id), 1)
+
+    def test_change_page_explains_password_rules(self):
+        self.log_in("analyst", PASSWORD)
+        token = self.csrf_token("/change_password")
+
+        response = self.client.post("/change_password", data={
+            "csrf_token": token,
+            "current_password": PASSWORD,
+            "new_password": "weakpassword",
+            "confirm_password": "weakpassword",
+        })
+
+        self.assertIn(
+            database.PASSWORD_RULES_MESSAGE,
+            response.get_data(as_text=True)
+        )
         self.assertEqual(self.flag(self.analyst_id), 1)
 
     def test_user_with_temporary_password_can_log_out(self):

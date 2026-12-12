@@ -517,6 +517,12 @@
             headers: { "Accept": "application/json" }
         });
 
+        // The session has expired: open the login page.
+        if (response.status === 401) {
+            window.location.href = "{{ url_for('login') }}";
+            return;
+        }
+
         if (!response.ok) {
             throw new Error(
                 "Dashboard update request failed: " + response.status

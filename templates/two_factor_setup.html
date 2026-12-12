@@ -1,0 +1,126 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <title>Set Up Two-Factor Authentication | Cybersecurity IMS</title>
+
+    <link rel="stylesheet"
+        href="{{ url_for('static', filename='style.css') }}">
+</head>
+
+<body class="{{ role_theme }}">
+
+<div class="login-page">
+
+    <main class="login-box">
+
+        <div style="margin-bottom: 18px;">
+
+            <svg
+                width="68"
+                height="68"
+                viewBox="0 0 64 64"
+                fill="none"
+                xmlns="http://www.w3.org/2000/svg"
+                aria-hidden="true"
+            >
+                <path
+                    d="M32 5L53 13V29C53 43 44 53 32 59C20 53 11 43 11 29V13L32 5Z"
+                    stroke="#2563EB"
+                    stroke-width="4.5"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                />
+                <path
+                    d="M32 21V39"
+                    stroke="#2563EB"
+                    stroke-width="5"
+                    stroke-linecap="round"
+                />
+                <path
+                    d="M23 30H41"
+                    stroke="#2563EB"
+                    stroke-width="5"
+                    stroke-linecap="round"
+                />
+            </svg>
+
+        </div>
+
+        <h1>
+            Cybersecurity Incident<br>
+            Management System
+        </h1>
+
+        <h3>Set up two-factor authentication</h3>
+
+        <p>Two-factor authentication is required for every account.
+        It protects the account even if the password becomes known.</p>
+
+        {% with messages = get_flashed_messages(with_categories=true) %}
+            {% if messages %}
+                {% for category, message in messages %}
+                    <div class="flash-message {{ category }}" role="alert">
+                        {{ message }}
+                    </div>
+                {% endfor %}
+            {% endif %}
+        {% endwith %}
+
+        <ol class="two-factor-steps">
+            <li>Install an authenticator app on your phone, for example
+                Google Authenticator or Microsoft Authenticator.</li>
+            <li>In the app, add a new account and scan this QR code.</li>
+        </ol>
+
+        <img class="two-factor-qr" src="{{ qr_code }}"
+             alt="QR code for the authenticator app" width="200" height="200">
+
+        <p class="two-factor-manual">If the QR code cannot be scanned, enter this key
+        in the app manually (account: {{ username }}, time-based):</p>
+
+        <div class="recovery-code two-factor-key">{{ secret }}</div>
+
+        <ol class="two-factor-steps" start="3">
+            <li>Enter the 6-digit code that the app shows to finish the setup.</li>
+        </ol>
+
+        <form method="POST" action="{{ url_for('two_factor_setup') }}">
+
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+            <label for="code">Verification code</label>
+
+            <input
+                id="code"
+                type="text"
+                name="code"
+                placeholder="6-digit code"
+                inputmode="numeric"
+                pattern="[0-9 ]{6,7}"
+                maxlength="7"
+                autocomplete="one-time-code"
+                required
+                autofocus
+                class="code-input"
+            >
+
+            <button type="submit" class="btn btn-primary">
+                Confirm and sign in
+            </button>
+
+        </form>
+
+        <div class="login-links">
+            <a href="{{ url_for('login') }}">Back to sign in</a>
+        </div>
+
+    </main>
+
+</div>
+
+</body>
+</html>

@@ -9,6 +9,7 @@ from unittest.mock import patch
 import app as app_module
 from app import app
 import storage.db as database
+from tests.two_factor_helper import complete_two_factor
 
 
 PASSWORD = "TestPassword123!"
@@ -108,6 +109,7 @@ class TestLoginLockout(unittest.TestCase):
     def test_successful_login_resets_the_counter(self):
         self.fail(4)
         self.log_in("admin", PASSWORD)
+        complete_two_factor(self.client)
         with self.client.session_transaction() as session:
             session.clear()
 

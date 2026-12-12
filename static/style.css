@@ -2142,3 +2142,61 @@ INCIDENT COMPARISON
     margin: 24px 0 12px;
     font-size: 1rem;
 }
+
+/* ==========================================================
+        TWO-FACTOR AUTHENTICATION
+   ========================================================== */
+
+.code-input {
+    font-family: Consolas, "Courier New", monospace;
+    font-size: 20px !important;
+    letter-spacing: 4px;
+    text-align: center;
+}
+
+.two-factor-steps {
+    margin: 0 0 12px;
+    padding-left: 20px;
+
+    color: #334155;
+    font-size: 13px;
+    text-align: left;
+}
+
+.two-factor-steps li {
+    margin-bottom: 6px;
+}
+
+.two-factor-qr {
+    display: block;
+    margin: 4px auto 10px;
+}
+
+.login-box p.two-factor-manual {
+    margin: 0 0 8px;
+}
+
+.two-factor-key {
+    font-size: 15px;
+    letter-spacing: 1px;
+}
+
+.code-input::placeholder {
+    font-family: inherit;
+    font-size: 13px;
+    letter-spacing: normal;
+}
+
+.password-hint {
+    display: block;
+    margin: -8px 0 4px;
+
+    color: #64748b;
+    font-size: 12px;
+    line-height: 1.4;
+    text-align: left;
+}
+
+.form-group .password-hint {
+    margin: 6px 0 0;
+}

@@ -8,7 +8,7 @@ The system was developed and tested on a computer with Windows 11, an AMD Ryzen 
 
 - Python 3.10 or newer (the system was tested with Python 3.13.2);
 - Git and Git LFS, because the dataset files in the repository are stored with Git Large File Storage;
-- the Python packages listed in requirements.txt: Flask 3.1.3, Werkzeug 3.1.9, Flask-WTF 1.2.2, Pandas 3.1.0, fpdf2 2.9.0 (PDF reports) and their dependencies;
+- the Python packages listed in requirements.txt: Flask 3.1.3, Werkzeug 3.1.9, Flask-WTF 1.2.2, Pandas 3.1.0, fpdf2 2.9.0 (PDF reports), pyotp 2.12.5 and segno 1.6.6 (two-factor authentication and its QR code) and their dependencies;
 - a modern web browser (the system was tested in Brave).
 
 SQLite is included in Python, so no separate database server has to be installed. The Chart.js 4.4.1 library for the charts is stored in static/js/, so the system also works without internet access.
@@ -21,16 +21,17 @@ The main parts of the project are shown below.
 
 | File or folder | Content |
 |---|---|
-| app.py | Flask application: routes, authentication, access control, password recovery, comparison of incidents, background start of dataset processing |
+| app.py | Flask application: routes, authentication with two-factor authentication, access control, password recovery, comparison of incidents, background start of dataset processing |
 | analytics.py | Counting of incidents for the analytics page (current and previous period) |
 | reports.py | Creation of the summary and incident PDF reports with fpdf2 |
+| mfa.py | Two-factor authentication: creation of the secret key, the QR code and the check of one-time codes |
 | detection/ | Detection rules (rules.py), thresholds (config.py) and the Detection Engine (engine.py) |
 | dataset/ | Dataset loader (loader.py), record-by-record processing (processor.py) and the calibration script (calibrate_rules.py) |
 | storage/ | Database schema (schema.sql) and database functions (db.py) |
 | templates/, static/ | HTML templates (including partials/role_badge.html), the stylesheet, the JavaScript file preserve-scroll.js and the Chart.js library |
 | data/ | UNSW-NB15_1.csv and UNSW-NB15_features.csv |
 | evaluation/ | Script run_evaluation.py for evaluating the rules on the whole file and its results |
-| tests/ | 155 automated tests in 17 test files |
+| tests/ | 169 automated tests in 18 test files |
 
 ## 3. Installation
 
@@ -109,7 +110,7 @@ The calibration script does not change the configuration automatically; the sele
 
 ## 8. Automated tests
 
-The automated tests are run from the project folder with the command below. Each test uses its own temporary database, so the tests do not change the data of the running application. All 155 tests must pass.
+The automated tests are run from the project folder with the command below. Each test uses its own temporary database, so the tests do not change the data of the running application. All 169 tests must pass.
 
 ```powershell
 python -m unittest discover -s tests -v
@@ -129,13 +130,15 @@ The built-in Flask server is intended only for local use and demonstration. For 
 | “Dataset file not found” or a parsing error at start | Check that both CSV files are in data/ and were downloaded with git lfs pull. |
 | All users are signed out after a restart | A new secret key was generated. Use the same CSIMS_SECRET_KEY value for every start. |
 | A user cannot sign in for five minutes after wrong passwords | Wait five minutes or let the Administrator set a new temporary password, which removes the lock. |
+| A user has lost the phone with the authenticator app | The Administrator sets a temporary password for the user with Reset; this also resets two-factor authentication. An Administrator without another Administrator uses the recovery code, which resets it too. |
+| The verification code is always refused | Check that the time on the phone is set automatically; the code is accepted only if the clocks of the phone and the computer differ by less than about 30 seconds. |
 | The Administrator has forgotten the password | Use Forgot password? on the sign-in page with the recovery code. If another Administrator exists, they can also set a temporary password. |
-| The Administrator has lost both the password and the recovery code, and no other Administrator exists | Stop the application and set a temporary password directly in the database with the command below, then sign in, change the password and create a new recovery code. |
+| The Administrator has lost both the password and the recovery code, and no other Administrator exists | Stop the application and set a temporary password directly in the database with the command below, then sign in, set up two-factor authentication again, change the password and create a new recovery code. |
 | Other computers cannot open the system | Check that CSIMS_HOST is set to 0.0.0.0, that the computers are in the same network, that the correct IPv4 address is used and that the Windows firewall allows port 5000. |
 | Port 5000 is already in use | Stop the other program that uses the port or the previous instance of CSIMS. |
 
 The command for setting a temporary password directly in the database (replace admin with the username and choose a temporary password of at least eight characters):
 
 ```powershell
-python -c "import sqlite3; from werkzeug.security import generate_password_hash as h; c=sqlite3.connect('csims_v2.db'); c.execute('UPDATE users SET password_hash=?, must_change_password=1 WHERE username=?', (h('TempPass123'), 'admin')); c.commit()"
+python -c "import sqlite3; from werkzeug.security import generate_password_hash as h; c=sqlite3.connect('csims_v2.db'); c.execute('UPDATE users SET password_hash=?, must_change_password=1, totp_secret=NULL, totp_last_step=NULL WHERE username=?', (h('TempPass123'), 'admin')); c.commit()"
 ```

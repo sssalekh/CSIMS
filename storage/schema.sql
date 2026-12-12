@@ -15,6 +15,10 @@ CREATE TABLE IF NOT EXISTS users (
         CHECK (must_change_password IN (0, 1)),
     -- Hash of the one time recovery code (Admins only)
     recovery_code_hash VARCHAR(255),
+    -- Secret key for two-factor authentication (NULL until it is set up)
+    totp_secret VARCHAR(32),
+    -- Time step of the last accepted code, so a code works only once
+    totp_last_step INTEGER,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE TABLE IF NOT EXISTS incidents (

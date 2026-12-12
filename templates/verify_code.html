@@ -1,0 +1,108 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <title>Verification Code | Cybersecurity IMS</title>
+
+    <link rel="stylesheet"
+        href="{{ url_for('static', filename='style.css') }}">
+</head>
+
+<body class="{{ role_theme }}">
+
+<div class="login-page">
+
+    <main class="login-box">
+
+        <div style="margin-bottom: 18px;">
+
+            <svg
+                width="68"
+                height="68"
+                viewBox="0 0 64 64"
+                fill="none"
+                xmlns="http://www.w3.org/2000/svg"
+                aria-hidden="true"
+            >
+                <path
+                    d="M32 5L53 13V29C53 43 44 53 32 59C20 53 11 43 11 29V13L32 5Z"
+                    stroke="#2563EB"
+                    stroke-width="4.5"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                />
+                <path
+                    d="M32 21V39"
+                    stroke="#2563EB"
+                    stroke-width="5"
+                    stroke-linecap="round"
+                />
+                <path
+                    d="M23 30H41"
+                    stroke="#2563EB"
+                    stroke-width="5"
+                    stroke-linecap="round"
+                />
+            </svg>
+
+        </div>
+
+        <h1>
+            Cybersecurity Incident<br>
+            Management System
+        </h1>
+
+        <h3>Two-factor authentication</h3>
+
+        <p>Open the authenticator app on your phone and enter the
+        6-digit code shown for CSIMS.</p>
+
+        {% with messages = get_flashed_messages(with_categories=true) %}
+            {% if messages %}
+                {% for category, message in messages %}
+                    <div class="flash-message {{ category }}" role="alert">
+                        {{ message }}
+                    </div>
+                {% endfor %}
+            {% endif %}
+        {% endwith %}
+
+        <form method="POST" action="{{ url_for('verify_code') }}">
+
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+            <label for="code">Verification code</label>
+
+            <input
+                id="code"
+                type="text"
+                name="code"
+                placeholder="6-digit code"
+                inputmode="numeric"
+                pattern="[0-9 ]{6,7}"
+                maxlength="7"
+                autocomplete="one-time-code"
+                required
+                autofocus
+                class="code-input"
+            >
+
+            <button type="submit" class="btn btn-primary">
+                Verify
+            </button>
+
+        </form>
+
+        <div class="login-links">
+            <a href="{{ url_for('login') }}">Back to sign in</a>
+        </div>
+
+    </main>
+
+</div>
+
+</body>
+</html>

@@ -495,6 +495,11 @@
                                 required
                                 autocomplete="new-password"
                             >
+                            
+                            <small class="password-hint">
+                                At least 8 characters with an uppercase letter, a lowercase
+                                letter, a digit and a special character.
+                            </small>
 
                         </div>
 
@@ -667,7 +672,7 @@
                                                                 method="POST"
                                                                 action="{{ url_for('reset_user_password_route', id=u.id) }}"
                                                                 class="role-form"
-                                                                onsubmit="return confirm('Set a temporary password for this user? The user must change it at the next login.');"
+                                                                onsubmit="return confirm('Set a temporary password for this user? The user must change it and set up two-factor authentication again at the next login.');"
                                                             >
                                                                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
 
@@ -690,6 +695,12 @@
                                                             {% if u.must_change_password %}
                                                                 <span class="temporary-password-note">
                                                                     Waiting for password change
+                                                                </span>
+                                                            {% endif %}
+
+                                                            {% if not u.has_two_factor %}
+                                                                <span class="temporary-password-note">
+                                                                    Two-factor authentication not set up
                                                                 </span>
                                                             {% endif %}
 

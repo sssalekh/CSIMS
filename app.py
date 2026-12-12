@@ -42,6 +42,11 @@ from storage.db import (
     create_recovery_code,
     has_recovery_code,
     reset_password_with_recovery_code,
+    password_follows_rules,
+    PASSWORD_RULES_MESSAGE,
+    get_two_factor_secret,
+    enable_two_factor,
+    use_two_factor_code,
     get_incident_history,
     update_incident_status,
     update_incident_severity,
@@ -53,6 +58,13 @@ from storage.db import (
 )
 
 from reports import build_incident_report, build_summary_report
+from mfa import (
+    new_secret,
+    format_secret,
+    setup_uri,
+    qr_code_image,
+    matching_time_step
+)
 from dataset.loader import DATASET_FILE
 from analytics import (
     ANALYTICS_PERIODS,
@@ -261,12 +273,44 @@ def lockout_message(seconds):
 # ============================================================
 
 
+# A session ends after 30 minutes without activity and, in any case, 8 hours after the login, so an unattended computer does not stay signed in.
+SESSION_IDLE_TIMEOUT_SECONDS = 30 * 60
+SESSION_MAX_AGE_SECONDS = 8 * 60 * 60
+
+# Automatic page updates are not user activity, so they do not extend the session.
+BACKGROUND_ENDPOINTS = {"dashboard_updates"}
+
+
+def session_expired():
+    """Check the session time limits and record the user's activity."""
+
+    now = time.time()
+    login_time = session.setdefault("login_time", now)
+    last_activity = session.setdefault("last_activity", now)
+
+    if (
+        now - last_activity > SESSION_IDLE_TIMEOUT_SECONDS
+        or now - login_time > SESSION_MAX_AGE_SECONDS
+    ):
+        return True
+
+    if request.endpoint not in BACKGROUND_ENDPOINTS:
+        session["last_activity"] = now
+
+    return False
+
+
 def get_authenticated_user():
     """Return the current active user and refresh session data."""
 
     user_id = session.get("user_id")
 
     if user_id is None:
+        return None
+
+    if session_expired():
+        session.clear()
+        flash("Your session has expired. Please sign in again.", "info")
         return None
 
     user = get_active_user(user_id)
@@ -301,6 +345,11 @@ def login_required(function):
         user = get_authenticated_user()
 
         if user is None:
+            # Automatic page updates get a status code instead of the
+            # login page, so the page can open the login page itself.
+            if request.endpoint in BACKGROUND_ENDPOINTS:
+                return jsonify({"error": "Not signed in."}), 401
+
             return redirect(url_for("login"))
 
         if password_change_required(user):
@@ -349,8 +398,8 @@ def initial_setup():
         if not username or not password:
             flash("Username and password are required.", "error")
 
-        elif len(password) < 8:
-            flash("Password must contain at least 8 characters.", "error")
+        elif not password_follows_rules(password):
+            flash(PASSWORD_RULES_MESSAGE, "error")
 
         elif password != confirm_password:
             flash("Passwords do not match.", "error")
@@ -446,8 +495,8 @@ def forgot_password():
             flash(lockout_message(remaining), "error")
             return render_template("forgot_password.html"), 429
 
-        if len(new_password) < 8:
-            flash("Password must contain at least 8 characters.", "error")
+        if not password_follows_rules(new_password):
+            flash(PASSWORD_RULES_MESSAGE, "error")
             return render_template("forgot_password.html")
 
         if new_password != confirm_password:
@@ -461,7 +510,9 @@ def forgot_password():
 
             flash(
                 "Password changed. The recovery code has been used, "
-                "so create a new one after you sign in.",
+                "so create a new one after you sign in. Two-factor "
+                "authentication was reset, so set up the authenticator "
+                "app again.",
                 "success"
             )
 
@@ -532,17 +583,19 @@ def login():
 
         if user:
 
-            clear_failed_logins(username)
+            # The password is correct, but the user is not signed in yet:
+            # the second step asks for a code from the authenticator app.
+            # The failed attempts are not reset here, so wrong codes are
+            # counted together with wrong passwords.
+            clear_session_keeping_new_key(user["id"])
 
-            session.clear()
+            session["two_factor_user_id"] = user["id"]
+            session["two_factor_started"] = time.time()
 
-            session["user_id"] = user["id"]
-            session["user"] = user["username"]
-            session["role"] = user["role"]
+            if get_two_factor_secret(user["id"]):
+                return redirect(url_for("verify_code"))
 
-
-
-            return redirect(url_for("dashboard"))
+            return redirect(url_for("two_factor_setup"))
 
         register_failed_login(username)
 
@@ -555,6 +608,178 @@ def login():
         flash("Invalid username or password.", "error")
 
     return render_template("login.html")
+
+
+# ============================================================
+# TWO-FACTOR AUTHENTICATION
+# ============================================================
+
+# Time to enter the code after the correct password.
+TWO_FACTOR_TIMEOUT_SECONDS = 5 * 60
+
+
+def get_two_factor_user():
+    """Return the user who has entered the correct password, or None."""
+
+    user_id = session.get("two_factor_user_id")
+    started = session.get("two_factor_started", 0)
+
+    if user_id is None:
+        return None
+
+    if time.time() - started > TWO_FACTOR_TIMEOUT_SECONDS:
+        session.clear()
+        return None
+
+    return get_active_user(user_id)
+
+
+def clear_session_keeping_new_key(user_id=None):
+    """
+    Clear the session, but keep a key that is not confirmed yet.
+
+    If the user has already scanned the QR code and then signs in again
+    in the same browser, the same key and QR code are shown, so the code
+    in the authenticator app still works.
+    """
+
+    secret = session.get("two_factor_new_secret")
+    owner = session.get("two_factor_new_owner")
+
+    session.clear()
+
+    if secret and (user_id is None or owner == user_id):
+        session["two_factor_new_secret"] = secret
+        session["two_factor_new_owner"] = owner
+
+
+def finish_login(user):
+    """Sign the user in after both steps were completed."""
+
+    clear_failed_logins(user["username"])
+
+    session.clear()
+
+    session["user_id"] = user["id"]
+    session["user"] = user["username"]
+    session["role"] = user["role"]
+    
+    
+    
+    session["login_time"] = time.time()
+    session["last_activity"] = session["login_time"]
+
+
+def refuse_code(user, template, status=200, **context):
+    """Count a wrong code; after too many, return to the login page."""
+
+    register_failed_login(user["username"])
+
+    remaining = login_lock_remaining(user["username"])
+
+    if remaining:
+        clear_session_keeping_new_key()
+        flash(lockout_message(remaining), "error")
+        return render_template("login.html"), 429
+
+    flash("Invalid verification code.", "error")
+
+    return no_store(render_template(template, **context)), status
+
+
+def no_store(page):
+    """Pages with the secret key or a code must not be cached."""
+
+    response = app.make_response(page)
+    response.headers["Cache-Control"] = "no-store"
+
+    return response
+
+
+@app.route("/verify_code", methods=["GET", "POST"])
+def verify_code():
+    """Second login step: the code from the authenticator app."""
+
+    user = get_two_factor_user()
+
+    if user is None:
+        return redirect(url_for("login"))
+
+    secret = get_two_factor_secret(user["id"])
+
+    if secret is None:
+        return redirect(url_for("two_factor_setup"))
+
+    if request.method == "POST":
+
+        remaining = login_lock_remaining(user["username"])
+
+        if remaining:
+            clear_session_keeping_new_key()
+            flash(lockout_message(remaining), "error")
+            return render_template("login.html"), 429
+
+        step = matching_time_step(secret, request.form.get("code", ""))
+
+        # A code is accepted only once (use_two_factor_code).
+        if step is not None and use_two_factor_code(user["id"], step):
+            finish_login(user)
+            return redirect(url_for("dashboard"))
+
+        return refuse_code(user, "verify_code.html")
+
+    return no_store(render_template("verify_code.html"))
+
+
+@app.route("/two_factor_setup", methods=["GET", "POST"])
+def two_factor_setup():
+    """
+    First login without two-factor authentication: connect the
+    authenticator app. It is required for both roles.
+    """
+
+    user = get_two_factor_user()
+
+    if user is None:
+        return redirect(url_for("login"))
+
+    if get_two_factor_secret(user["id"]):
+        return redirect(url_for("verify_code"))
+
+    # The new key is kept in the session until the first code is correct,
+    # so reloading the page or signing in again shows the same QR code.
+    secret = session.get("two_factor_new_secret")
+
+    if secret is None or session.get("two_factor_new_owner") != user["id"]:
+        secret = new_secret()
+        session["two_factor_new_secret"] = secret
+        session["two_factor_new_owner"] = user["id"]
+
+    context = {
+        "qr_code": qr_code_image(setup_uri(secret, user["username"])),
+        "secret": format_secret(secret),
+        "username": user["username"]
+    }
+
+    if request.method == "POST":
+
+        remaining = login_lock_remaining(user["username"])
+
+        if remaining:
+            clear_session_keeping_new_key()
+            flash(lockout_message(remaining), "error")
+            return render_template("login.html"), 429
+
+        step = matching_time_step(secret, request.form.get("code", ""))
+
+        if step is not None and enable_two_factor(user["id"], secret, step):
+            finish_login(user)
+            flash("Two-factor authentication is set up.", "success")
+            return redirect(url_for("dashboard"))
+
+        return refuse_code(user, "two_factor_setup.html", **context)
+
+    return no_store(render_template("two_factor_setup.html", **context))
 
 
 @app.route("/logout", methods=["POST"])
@@ -1357,8 +1582,8 @@ def reset_user_password_route(id):
             clear_failed_logins(user["username"])
 
         flash(
-            "Temporary password set. The user must change it "
-            "at the next login.",
+            "Temporary password set. The user must change it and "
+            "set up two-factor authentication again at the next login.",
             "success"
         )
 

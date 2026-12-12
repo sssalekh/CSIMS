@@ -102,6 +102,17 @@ def initialize_database():
                 "ALTER TABLE users ADD COLUMN recovery_code_hash VARCHAR(255)"
             )
 
+        # Migrate the two-factor authentication columns.
+        if "totp_secret" not in user_columns:
+            connection.execute(
+                "ALTER TABLE users ADD COLUMN totp_secret VARCHAR(32)"
+            )
+
+        if "totp_last_step" not in user_columns:
+            connection.execute(
+                "ALTER TABLE users ADD COLUMN totp_last_step INTEGER"
+            )
+
         # Migrate incidents.category.
         incident_columns = {
             row["name"]
@@ -242,6 +253,7 @@ def get_users():
                 role,
                 is_active,
                 must_change_password,
+                totp_secret IS NOT NULL AS has_two_factor,
                 CASE
                     WHEN username = 'deleted_user_' || user_id THEN 1
                     ELSE 0
@@ -309,8 +321,7 @@ def create_initial_administrator(username, password):
     if not username or not password:
         raise ValueError("Username and password are required.")
 
-    if len(password) < 8:
-        raise ValueError("Password must be at least 8 characters long.")
+    check_password_rules(password)
 
     password_hash = generate_password_hash(password)
     connection = get_connection()
@@ -370,8 +381,7 @@ def create_user(username, password, role):
     if not username or not password:
         raise ValueError("Username and password are required.")
     
-    if len(password) < 8:
-        raise ValueError("Password must be at least 8 characters long.")
+    check_password_rules(password)
 
     if role not in VALID_ROLES:
         raise ValueError("Invalid user role.")
@@ -410,6 +420,36 @@ def create_user(username, password, role):
 
 MIN_PASSWORD_LENGTH = 8
 
+PASSWORD_RULES_MESSAGE = (
+    "Password must be at least 8 characters long and contain an uppercase "
+    "letter, a lowercase letter, a digit and a special character."
+)
+
+
+def password_follows_rules(password):
+    """
+    Check the password policy: at least 8 characters, with at least one
+    uppercase letter, one lowercase letter, one digit and one special
+    character (any character that is not a letter or a digit).
+    """
+
+    password = password or ""
+
+    return (
+        len(password) >= MIN_PASSWORD_LENGTH
+        and any(character.isupper() for character in password)
+        and any(character.islower() for character in password)
+        and any(character.isdigit() for character in password)
+        and any(not character.isalnum() for character in password)
+    )
+
+
+def check_password_rules(password):
+    """Raise ValueError with a clear message if the policy is not met."""
+
+    if not password_follows_rules(password):
+        raise ValueError(PASSWORD_RULES_MESSAGE)
+
 
 def change_password(user_id, current_password, new_password):
     """
@@ -423,10 +463,7 @@ def change_password(user_id, current_password, new_password):
     if not current_password or not new_password:
         raise ValueError("All password fields are required.")
 
-    if len(new_password) < MIN_PASSWORD_LENGTH:
-        raise ValueError(
-            "Password must be at least 8 characters long."
-        )
+    check_password_rules(new_password)
 
     if new_password == current_password:
         raise ValueError(
@@ -480,15 +517,14 @@ def reset_user_password(user_id, temporary_password):
 
     The user must replace the temporary password at the next login, so the
     Administrator does not keep knowing the user's personal password.
+    Two-factor authentication is also reset, so a user who has lost the
+    phone sets up the authenticator app again at the next login.
     """
 
     if not temporary_password:
         raise ValueError("A temporary password is required.")
 
-    if len(temporary_password) < MIN_PASSWORD_LENGTH:
-        raise ValueError(
-            "Password must be at least 8 characters long."
-        )
+    check_password_rules(temporary_password)
 
     connection = get_connection()
 
@@ -497,7 +533,9 @@ def reset_user_password(user_id, temporary_password):
             """
             UPDATE users
             SET password_hash = ?,
-                must_change_password = 1
+                must_change_password = 1,
+                totp_secret = NULL,
+                totp_last_step = NULL
             WHERE user_id = ?
             AND is_active = 1
             """,
@@ -2090,10 +2128,11 @@ def reset_password_with_recovery_code(username, recovery_code, new_password):
 
     Returns True on success and False if the username or the code is wrong.
     The code can be used only once: it is deleted after a successful reset.
+    Two-factor authentication is reset as well, so an Administrator who has
+    lost the phone sets up the authenticator app again at the next login.
     """
 
-    if not new_password or len(new_password) < MIN_PASSWORD_LENGTH:
-        raise ValueError("Password must be at least 8 characters long.")
+    check_password_rules(new_password)
 
     code = normalise_recovery_code(recovery_code)
 
@@ -2127,7 +2166,9 @@ def reset_password_with_recovery_code(username, recovery_code, new_password):
             UPDATE users
             SET password_hash = ?,
                 must_change_password = 0,
-                recovery_code_hash = NULL
+                recovery_code_hash = NULL,
+                totp_secret = NULL,
+                totp_last_step = NULL
             WHERE user_id = ?
             """,
             (generate_password_hash(new_password), user["user_id"])
@@ -2143,6 +2184,101 @@ def reset_password_with_recovery_code(username, recovery_code, new_password):
     finally:
         connection.close()
         
+
+# ============================================================
+# TWO-FACTOR AUTHENTICATION
+# ============================================================
+
+def get_two_factor_secret(user_id):
+    """Return the secret key of an active user, or None if it is not set up."""
+
+    connection = get_connection()
+
+    try:
+        row = connection.execute(
+            """
+            SELECT totp_secret
+            FROM users
+            WHERE user_id = ?
+            AND is_active = 1
+            """,
+            (user_id,)
+        ).fetchone()
+
+        return row["totp_secret"] if row else None
+
+    finally:
+        connection.close()
+
+
+def enable_two_factor(user_id, secret, time_step):
+    """
+    Save the secret key after the user has entered a correct first code.
+
+    The time step of that code is saved too, so it cannot be used again.
+    An existing key is never replaced here; it is removed only by a
+    password reset.
+    """
+
+    connection = get_connection()
+
+    try:
+        cursor = connection.execute(
+            """
+            UPDATE users
+            SET totp_secret = ?,
+                totp_last_step = ?
+            WHERE user_id = ?
+            AND is_active = 1
+            AND totp_secret IS NULL
+            """,
+            (secret, time_step, user_id)
+        )
+
+        connection.commit()
+        return cursor.rowcount == 1
+
+    except Exception:
+        connection.rollback()
+        raise
+
+    finally:
+        connection.close()
+
+
+def use_two_factor_code(user_id, time_step):
+    """
+    Accept a code only if its time step is newer than the last used one.
+
+    The check and the update are one statement, so the same code cannot
+    be used twice, even by two requests at the same time.
+    """
+
+    connection = get_connection()
+
+    try:
+        cursor = connection.execute(
+            """
+            UPDATE users
+            SET totp_last_step = ?
+            WHERE user_id = ?
+            AND is_active = 1
+            AND totp_secret IS NOT NULL
+            AND (totp_last_step IS NULL OR totp_last_step < ?)
+            """,
+            (time_step, user_id, time_step)
+        )
+
+        connection.commit()
+        return cursor.rowcount == 1
+
+    except Exception:
+        connection.rollback()
+        raise
+
+    finally:
+        connection.close()
+
 
 # ============================================================
 # INCIDENT HISTORY (AUDIT TRAIL)
