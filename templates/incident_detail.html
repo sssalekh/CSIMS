@@ -578,7 +578,42 @@
                             </div>
 
                         </div>
+                        
+                        <!-- CONNECTION FEATURES (copied from the dataset record) -->
+                        <h3 class="features-title">Connection Features</h3>
 
+                        <div class="information-list">
+
+                            {% set features = [
+                                ("Protocol", incident.proto, "text"),
+                                ("Service", incident.service, "text"),
+                                ("Connection state", incident.state, "text"),
+                                ("Source bytes", incident.sbytes, "integer"),
+                                ("Destination bytes", incident.dbytes, "integer"),
+                                ("Source load (bits/s)", incident.sload, "number"),
+                                ("TCP round-trip time (s)", incident.tcprtt, "seconds"),
+                            ] %}
+
+                            {% for label, value, kind in features %}
+                            <div class="information-row">
+                                <span class="information-label">{{ label }}</span>
+                                <span class="information-value">
+                                    {% if value is none %}
+                                        &mdash;
+                                    {% elif kind == "integer" %}
+                                        {{ "{:,}".format(value|int) }}
+                                    {% elif kind == "number" %}
+                                        {{ "{:,.0f}".format(value) }}
+                                    {% elif kind == "seconds" %}
+                                        {{ "{:.6f}".format(value) }}
+                                    {% else %}
+                                        {{ value }}
+                                    {% endif %}
+                                </span>
+                            </div>
+                            {% endfor %}
+
+                        </div>
 
                         <!-- INCIDENT MANAGEMENT -->
                         <div class="management-section">

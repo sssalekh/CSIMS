@@ -1496,4 +1496,10 @@ if __name__ == "__main__":
     # explicitly for local development: set CSIMS_DEBUG=1.
     debug_mode = os.environ.get("CSIMS_DEBUG") == "1"
 
-    app.run(debug=debug_mode, use_reloader=False)
+    # By default, the system can be opened only on this computer.
+    # Set CSIMS_HOST=0.0.0.0 to allow other computers in the local
+    # network to open it.
+    host = os.environ.get("CSIMS_HOST", "127.0.0.1")
+    port = int(os.environ.get("CSIMS_PORT", "5000"))
+
+    app.run(host=host, port=port, debug=debug_mode, use_reloader=False)

@@ -2136,3 +2136,9 @@ INCIDENT COMPARISON
     color: var(--color-text-muted);
     font-size: 11px;
 }
+
+/* Connection features on the incident details page */
+.features-title {
+    margin: 24px 0 12px;
+    font-size: 1rem;
+}
