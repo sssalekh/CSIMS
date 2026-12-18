@@ -156,12 +156,12 @@
                         </select>
 
                         <label class="filter-date">
-                            From (UTC)
+                            From
                             <input type="datetime-local" name="date_from" value="{{ request.args.get('date_from', '') }}">
                         </label>
 
                         <label class="filter-date">
-                            To (UTC)
+                            To
                             <input type="datetime-local" name="date_to" value="{{ request.args.get('date_to', '') }}">
                         </label>
 
@@ -191,7 +191,7 @@
                                     <th>Severity</th>
                                     <th>Status</th>
                                     <th>Source Record ID</th>
-                                    <th>Detected At (UTC)</th>
+                                    <th>Detected At</th>
                                     <th>Action</th>
                                 </tr>
                             </thead>
@@ -241,7 +241,7 @@
                                     </td>
 
                                     <td class="date-cell">
-                                        {{ incident.detected_at }}
+                                        {{ incident.detected_at | local_time }}
                                     </td>
 
                                     <td>

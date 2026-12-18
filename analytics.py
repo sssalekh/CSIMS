@@ -6,6 +6,8 @@ the period of the same length just before it.
 
 from datetime import datetime, timedelta
 
+from storage.db import format_local
+
 
 TIME_FORMAT = "%Y-%m-%d %H:%M:%S"
 
@@ -112,10 +114,10 @@ def build_analytics(incidents, period_key, end_time):
         if incident["severity"] in period["severity"]:
             period["severity"][incident["severity"]] += 1
 
-    # Chart labels show the time of each step in the current period.
+    # Chart labels show the local time of each step in the current period.
     label_format = "%d.%m %H:%M" if minutes > 1440 else "%H:%M"
     timeline_labels = [
-        (current_start + step_length * index).strftime(label_format)
+        format_local(current_start + step_length * index, label_format)
         for index in range(bucket_count)
     ]
 

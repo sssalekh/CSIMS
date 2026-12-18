@@ -268,7 +268,7 @@
                                     <th>Incident</th>
                                     <th>Severity</th>
                                     <th>Status</th>
-                                    <th>Detected At (UTC)</th>
+                                    <th>Detected At</th>
                                     <th>Action</th>
                                 </tr>
                             </thead>
@@ -296,7 +296,7 @@
                                             {{ incident.status }}
                                         </span>
                                     </td>
-                                    <td class="date-cell">{{ incident.detected_at }}</td>
+                                    <td class="date-cell">{{ incident.detected_at | local_time }}</td>
                                     <td>
                                         <a href="{{ url_for('incident_detail', id=incident.id) }}"
                                            class="btn btn-small btn-secondary">

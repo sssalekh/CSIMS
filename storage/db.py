@@ -1,7 +1,10 @@
-from datetime import datetime
+from datetime import datetime, timezone
+import os
 import secrets
 import sqlite3
 from pathlib import Path
+
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from werkzeug.security import check_password_hash, generate_password_hash
 
@@ -1242,6 +1245,88 @@ def save_detection_results(
     finally:
         if owns_connection:
             connection.close()
+
+# ============================================================
+# LOCAL TIME
+# ============================================================
+
+# All times are stored in the database in UTC. They are shown to the
+# users in the local time zone of the organisation, which is set with
+# the CSIMS_TIMEZONE environment variable (default: Europe/Vilnius).
+# Daylight saving time is taken into account automatically.
+
+STORED_TIME_FORMAT = "%Y-%m-%d %H:%M:%S"
+DEFAULT_TIMEZONE = "Europe/Vilnius"
+
+
+def timezone_name():
+    """Return the name of the configured local time zone."""
+
+    return os.environ.get("CSIMS_TIMEZONE", "").strip() or DEFAULT_TIMEZONE
+
+
+def local_timezone():
+    """Return the configured local time zone."""
+
+    name = timezone_name()
+
+    try:
+        return ZoneInfo(name)
+    except (ZoneInfoNotFoundError, ValueError) as error:
+        raise RuntimeError(
+            f"Unknown time zone in CSIMS_TIMEZONE: {name}"
+        ) from error
+
+
+def to_local(value):
+    """
+    Convert a stored UTC time ('2026-12-08 20:15:30' or a datetime
+    without time zone) into the local time. Wrong values return None.
+    """
+
+    if isinstance(value, datetime):
+        moment = value
+    else:
+        try:
+            moment = datetime.strptime(str(value), STORED_TIME_FORMAT)
+        except (TypeError, ValueError):
+            return None
+
+    return (
+        moment.replace(tzinfo=timezone.utc)
+        .astimezone(local_timezone())
+        .replace(tzinfo=None)
+    )
+
+
+def format_local(value, pattern=STORED_TIME_FORMAT):
+    """Show a stored UTC time in the local time zone."""
+
+    local = to_local(value)
+
+    if local is None:
+        return "" if value is None else str(value)
+
+    return local.strftime(pattern)
+
+
+def local_to_utc(value):
+    """
+    Convert a local time in the stored format into UTC, for example
+    for the From and To fields of the incident filter.
+    """
+
+    try:
+        moment = datetime.strptime(str(value), STORED_TIME_FORMAT)
+    except (TypeError, ValueError):
+        return None
+
+    return (
+        moment.replace(tzinfo=local_timezone())
+        .astimezone(timezone.utc)
+        .strftime(STORED_TIME_FORMAT)
+    )
+
 
 def normalise_filter_datetime(value, end_of_minute=False):
     """

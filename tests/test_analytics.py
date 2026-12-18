@@ -1,10 +1,14 @@
 """Tests for the Analytics page and its calculations."""
 
+import os
 import tempfile
 import unittest
 from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
+
+# The expected times below are written in UTC.
+os.environ["CSIMS_TIMEZONE"] = "UTC"
 
 from analytics import build_analytics, percent_change
 from app import app

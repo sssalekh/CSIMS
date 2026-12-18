@@ -564,9 +564,9 @@
                             </div>
 
                             <div class="information-row">
-                                <span class="information-label">Detected At (UTC)</span>
+                                <span class="information-label">Detected At</span>
                                 <span class="information-value">
-                                    {{ incident.detected_at }}
+                                    {{ incident.detected_at | local_time }}
                                 </span>
                             </div>
 
@@ -836,7 +836,7 @@
                                                     </div>
 
                                                     <span class="comment-date">
-                                                        {{ comment.created_at }}
+                                                        {{ comment.created_at | local_time }}
                                                     </span>
 
                                                 </div>
@@ -919,7 +919,7 @@
                             <div class="history-body">
                                 <div class="history-text">{{ event.text }}</div>
                                 <div class="history-meta">
-                                    {{ event.time }} UTC ·
+                                    {{ event.time | local_time }} ·
                                     <strong>{{ event.user }}</strong>
                                     ({{ event.role }})
                                 </div>

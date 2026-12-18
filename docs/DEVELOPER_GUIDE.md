@@ -27,11 +27,11 @@ The main parts of the project are shown below.
 | mfa.py | Two-factor authentication: creation of the secret key, the QR code and the check of one-time codes |
 | detection/ | Detection rules (rules.py), thresholds (config.py) and the Detection Engine (engine.py) |
 | dataset/ | Dataset loader (loader.py), record-by-record processing (processor.py) and the calibration script (calibrate_rules.py) |
-| storage/ | Database schema (schema.sql) and database functions (db.py) |
+| storage/ | Database schema (schema.sql) and database functions (db.py), including the conversion of the stored UTC times into the local time |
 | templates/, static/ | HTML templates (including partials/role_badge.html), the stylesheet, the JavaScript file preserve-scroll.js and the Chart.js library |
 | data/ | UNSW-NB15_1.csv and UNSW-NB15_features.csv |
 | evaluation/ | Script run_evaluation.py for evaluating the rules on the whole file and its results |
-| tests/ | 169 automated tests in 18 test files |
+| tests/ | 177 automated tests in 19 test files |
 
 ## 3. Installation
 
@@ -68,6 +68,7 @@ The application is configured with environment variables. Only the secret key is
 | CSIMS_HOST | No | Network address on which the application accepts connections. The default 127.0.0.1 allows access only from the same computer; 0.0.0.0 allows access from other computers in the local network. |
 | CSIMS_PORT | No | Port of the application, 5000 by default. |
 | CSIMS_DEBUG | No | Value 1 enables the Flask debugger. It must not be used outside development. |
+| CSIMS_TIMEZONE | No | Time zone in which times are shown, Europe/Vilnius by default. The database always stores times in UTC. |
 
 A random secret key can be created and set for the current PowerShell session with the following command:
 
@@ -110,7 +111,7 @@ The calibration script does not change the configuration automatically; the sele
 
 ## 8. Automated tests
 
-The automated tests are run from the project folder with the command below. Each test uses its own temporary database, so the tests do not change the data of the running application. All 169 tests must pass.
+The automated tests are run from the project folder with the command below. Each test uses its own temporary database, so the tests do not change the data of the running application. All 177 tests must pass.
 
 ```powershell
 python -m unittest discover -s tests -v

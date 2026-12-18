@@ -116,8 +116,8 @@
                         <button type="submit" class="btn btn-primary">Show</button>
 
                         <span class="analytics-range">
-                            Current: {{ analytics.current_start }} – {{ analytics.end_time }} UTC<br>
-                            Previous: {{ analytics.previous_start }} – {{ analytics.current_start }} UTC
+                            Current: {{ analytics.current_start | local_time }} – {{ analytics.end_time | local_time }}<br>
+                            Previous: {{ analytics.previous_start | local_time }} – {{ analytics.current_start | local_time }}
                         </span>
                     </form>
                 </section>

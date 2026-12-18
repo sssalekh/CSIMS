@@ -54,7 +54,11 @@ from storage.db import (
     get_dashboard_statistics,
     change_password,
     reset_user_password,
-    set_user_active
+    set_user_active,
+    normalise_filter_datetime,
+    format_local,
+    local_timezone,
+    local_to_utc
 )
 
 from reports import build_incident_report, build_summary_report
@@ -95,6 +99,11 @@ app.config.update(
     # for the local HTTP demonstration and enabled with CSIMS_HTTPS=1.
     SESSION_COOKIE_SECURE=os.environ.get("CSIMS_HTTPS") == "1"
 )
+
+# Times are stored in UTC and shown in the local time zone set with
+# CSIMS_TIMEZONE. A wrong time zone name stops the application here.
+local_timezone()
+app.add_template_filter(format_local, "local_time")
 
 
 
@@ -902,8 +911,16 @@ INCIDENT_FILTER_ARGUMENTS = (
 def read_incident_filters():
     """Read the incident list filters from the request URL."""
 
-    date_from = request.args.get("date_from")
-    date_to = request.args.get("date_to")
+    # The From and To fields are entered in local time, while the
+    # incidents are stored in UTC, so both values are converted.
+    date_from = local_to_utc(
+        normalise_filter_datetime(request.args.get("date_from"))
+    )
+    date_to = local_to_utc(
+        normalise_filter_datetime(
+            request.args.get("date_to"), end_of_minute=True
+        )
+    )
 
     # A quick range replaces the manual period. Times are stored in UTC.
     quick_range = QUICK_TIME_RANGES.get(request.args.get("last"))
@@ -1014,6 +1031,10 @@ def dashboard_updates():
     else:
         latest_id = get_latest_incident_id()
 
+    # The browser shows the detection time in local time.
+    for incident in new_incidents:
+        incident["detected_at"] = format_local(incident["detected_at"])
+
     return jsonify({
         "incidents": new_incidents,
         "latest_id": latest_id,
@@ -1123,8 +1144,8 @@ def describe_filters():
         "severity": "Severity",
         "status": "Status",
         "category": "Category",
-        "date_from": "From (UTC)",
-        "date_to": "To (UTC)",
+        "date_from": "From",
+        "date_to": "To",
     }
 
     parts = []
@@ -1163,7 +1184,9 @@ def summary_report():
 
     content = build_summary_report(data, describe_filters(), report_author())
 
-    file_date = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M")
+    file_date = format_local(
+        datetime.now(timezone.utc).replace(tzinfo=None), "%Y%m%d_%H%M"
+    )
     return pdf_response(content, f"csims_summary_{file_date}.pdf")
 
 
@@ -1247,7 +1270,7 @@ COMPARISON_FIELDS = [
     ("Category", "category"),
     ("Severity", "severity"),
     ("Status", "status"),
-    ("Detected at (UTC)", "detected_at"),
+    ("Detected at", "detected_at_local"),
     ("Time after first incident", "time_after_first"),
     ("Source record ID", "source_record_id"),
     ("Matched rules", "rules_text"),
@@ -1262,7 +1285,9 @@ COMPARISON_FIELDS = [
 ]
 
 # These values are different for every incident, so they are not marked.
-NOT_MARKED_FIELDS = {"detected_at", "time_after_first", "source_record_id"}
+NOT_MARKED_FIELDS = {
+    "detected_at_local", "time_after_first", "source_record_id"
+}
 
 
 def parse_detection_time(value):
@@ -1318,6 +1343,7 @@ def build_comparison(incidents):
         )
 
         detected = parse_detection_time(incident["detected_at"])
+        incident["detected_at_local"] = format_local(incident["detected_at"])
 
         if first_time and detected:
             incident["time_after_first"] = format_duration(

@@ -10,6 +10,8 @@ from datetime import datetime, timezone
 
 from fpdf import FPDF
 
+from storage.db import format_local, timezone_name
+
 
 SEVERITY_ORDER = ["Critical", "High", "Medium", "Low"]
 STATUS_ORDER = ["New", "In Progress", "Resolved", "Closed"]
@@ -67,9 +69,10 @@ class ReportPDF(FPDF):
         super().__init__(orientation="P", unit="mm", format="A4")
         self.report_title = title
         self.generated_by = generated_by
-        self.generated_at = datetime.now(timezone.utc).strftime(
-            "%Y-%m-%d %H:%M UTC"
-        )
+        self.generated_at = format_local(
+            datetime.now(timezone.utc).replace(tzinfo=None),
+            "%Y-%m-%d %H:%M"
+        ) + f" ({timezone_name()})"
         self.set_auto_page_break(auto=True, margin=18)
         self.set_title(title)
         self.set_author("CSIMS")
@@ -214,8 +217,8 @@ def build_summary_report(data, filters_text, generated_by):
     pdf.section_title("Report scope")
     pdf.key_value_rows([
         ("Filters", filters_text or "No filters (all incidents)"),
-        ("First incident detected", (data["first_detected"] or "-") + " UTC"),
-        ("Last incident detected", (data["last_detected"] or "-") + " UTC"),
+        ("First incident detected", format_local(data["first_detected"]) or "-"),
+        ("Last incident detected", format_local(data["last_detected"]) or "-"),
     ])
 
     pdf.section_title("Key numbers")
@@ -240,7 +243,7 @@ def build_summary_report(data, filters_text, generated_by):
 
     if shown:
         pdf.table(
-            ["ID", "Category", "Severity", "Status", "Record", "Detected (UTC)"],
+            ["ID", "Category", "Severity", "Status", "Record", "Detected"],
             [16, 52, 22, 26, 22, 52],
             [
                 [
@@ -249,7 +252,7 @@ def build_summary_report(data, filters_text, generated_by):
                     incident["severity"],
                     incident["status"],
                     incident["source_record_id"],
-                    incident["detected_at"],
+                    format_local(incident["detected_at"]),
                 ]
                 for incident in data["incidents"]
             ],
@@ -279,7 +282,7 @@ def build_incident_report(
         ("Category", incident["category"]),
         ("Severity", incident["severity"]),
         ("Status", incident["status"]),
-        ("Detected at", f"{incident['detected_at']} UTC"),
+        ("Detected at", format_local(incident["detected_at"])),
         ("Source record ID", incident["source_record_id"]),
         ("Description", incident["description"]),
     ])
@@ -320,7 +323,7 @@ def build_incident_report(
         pdf.cell(
             0, 6,
             pdf_text(f"{comment['username']} ({comment['role']}) - "
-                    f"{comment['created_at']} UTC"),
+                    f"{format_local(comment['created_at'])}"),
             new_x="LMARGIN", new_y="NEXT",
         )
         pdf.set_font("Helvetica", "", 9)
@@ -338,10 +341,11 @@ def build_incident_report(
             pdf.ln(2)
 
         pdf.table(
-            ["Time (UTC)", "User", "Role", "Action"],
+            ["Time", "User", "Role", "Action"],
             [36, 30, 36, 88],
             [
-                [event["time"], event["user"], event["role"], event["text"]]
+                [format_local(event["time"]), event["user"], event["role"],
+                 event["text"]]
                 for event in timeline
             ],
         )
